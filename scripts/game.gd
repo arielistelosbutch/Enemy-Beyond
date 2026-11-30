@@ -2,8 +2,8 @@ extends Node
 ## Enemy Beyond - global state: controls, the mercenary's profile, item rules,
 ## shared materials and sounds.
 
-const VERSION := "0.72.8 prototyp"
-const VERSION_NUM := "0.72.8"
+const VERSION := "0.72.9 prototyp"
+const VERSION_NUM := "0.72.9"
 
 # ---- items (like UFO: every item has weight; hands, belt and backpack hold them) ----
 const ITEMS := {
@@ -91,10 +91,10 @@ func alien_unknown(id: String) -> bool:
 	var r: Dictionary = ITEMS.get(id, {})
 	return r.get("alien", false) and not has_research(String(r.get("know", "")))
 
-func mag_size(id: String) -> int:
+func mag_size(id: String, m: Dictionary = {}) -> int:
 	var r: Dictionary = ITEMS[id]
 	var n: int = int(r["cap"]) if r.has("cap") else int(ITEMS[r["ammo"]]["rounds"])
-	if has_mod(id, "zasobnik"):
+	if has_mod(id, "zasobnik", m):
 		n = int(r["ext_mag"]) if r.has("ext_mag") else int(ceil(n * 1.5))
 	return n
 
@@ -306,6 +306,145 @@ func part_weight(weapon: String, m: Dictionary = {}) -> float:
 	for s in fitted(weapon, m):
 		w += float(MODS.get(fitted(weapon, m)[s], {}).get("w", 0.0))
 	return w
+
+## (2026-11-29) A gun as the soldier carries it: its own kilograms + the mounted parts.
+func gun_weight(weapon: String, m: Dictionary = {}) -> float:
+	return float(ITEMS[weapon]["weight"]) + (part_weight(weapon, m) if MOD_FITS.has(weapon) else 0.0)
+
+## (2026-11-29) Kilograms of a whole kit (slot -> item id), parts on the guns included.
+func kit_weight(kit: Dictionary, m: Dictionary = {}) -> float:
+	var w := 0.0
+	for s in kit:
+		var id := String(kit[s])
+		if ITEMS.has(id):
+			w += gun_weight(id, m)
+	return w
+
+## (2026-11-29) How much a soldier carries before he slows down (Mezek adds 15 kg).
+func carry_cap(m: Dictionary = {}) -> float:
+	var src := _mod_src(m)
+	return float(src.get("strength", 30)) + (15.0 if has_talent(src, "mezek") else 0.0)
+
+## "12,3"
+func kg_text(w: float) -> String:
+	return ("%.1f" % w).replace(".", ",").trim_suffix(",0")
+
+# ---- (2026-11-29) what the mounted parts do, as factors (1.0 = the bare gun). player.gd and the
+# Úpravy zbraní screen read the SAME functions, so the numbers on the screen are what the game does.
+## Parts that soak up recoil (front grip, stock, recoil buffer, muzzle brake, ergo grip, compensator).
+const GRIP_PARTS := ["rukojet", "pazba", "tlumeni", "brzda", "ergo", "kompenzator"]
+func mod_grip(weapon: String, m: Dictionary = {}) -> bool:
+	for g in GRIP_PARTS:
+		if has_mod(weapon, g, m):
+			return true
+	return false
+## Recoil: how far the muzzle climbs per shot.
+func mod_kick(weapon: String, m: Dictionary = {}) -> float:
+	return 0.5 if mod_grip(weapon, m) else 1.0
+## How fast the spread blooms in a burst.
+func mod_bloom(weapon: String, m: Dictionary = {}) -> float:
+	return mod_kick(weapon, m) * (0.6 if mod_grip(weapon, m) else 1.0) * (0.5 if has_mod(weapon, "stabilizator", m) else 1.0)
+## Shaking hands (aiming through the scope steadies them even more, see player).
+func mod_sway(weapon: String, m: Dictionary = {}) -> float:
+	return part_mult(weapon, "sway", m) * (0.8 if mod_grip(weapon, m) else 1.0)
+## Heat per shot.
+func mod_heat(weapon: String, m: Dictionary = {}) -> float:
+	return (0.6 if has_mod(weapon, "chladic", m) else 1.0) * part_mult(weapon, "heat", m)
+## How far the aliens hear the shot.
+func mod_noise(weapon: String, m: Dictionary = {}) -> float:
+	return (0.2 if has_mod(weapon, "tlumic", m) else 1.0) * (1.3 if has_mod(weapon, "kompenzator", m) else 1.0)
+## Spread from the parts: aiming / braced, standing still (the bipod), a rocket (the computer).
+func mod_spread(weapon: String, m: Dictionary = {}, aiming := false, braced := false, still := false) -> float:
+	var s := 1.0
+	if has_mod(weapon, "laser", m): s *= 0.55 if not aiming else 0.9
+	if (aiming or braced) and has_mod(weapon, "optika", m): s *= 0.6
+	if still and has_mod(weapon, "dvojnozka", m): s *= 0.5
+	if aiming and has_mod(weapon, "dalkomer", m): s *= 0.75
+	if has_mod(weapon, "kolimator", m) or has_mod(weapon, "holo", m) or has_mod(weapon, "zamerovac", m): s *= 0.85
+	s *= part_mult(weapon, "spread", m)
+	if ITEMS.get(weapon, {}).get("projectile", false) and has_mod(weapon, "pocitac", m): s *= 0.7
+	return s
+## Reload time (a shotgun / revolver: per round).
+func mod_reload(weapon: String, m: Dictionary = {}) -> float:
+	if ITEMS.get(weapon, {}).has("single"):
+		return (0.7 if has_mod(weapon, "nosic", m) else 1.0) * (0.35 if has_mod(weapon, "rychlonabijec", m) else 1.0)
+	return part_mult(weapon, "reload", m)
+## Walking speed with a heavy gun in the hands (1.0 = as without it).
+func mod_heavy(weapon: String, m: Dictionary = {}) -> float:
+	var heavy: float = ITEMS.get(weapon, {}).get("heavy", 1.0)
+	if has_mod(weapon, "nosny", m): heavy = 1.0 - (1.0 - heavy) * 0.6
+	return heavy
+
+## (2026-11-29) The gun with these parts against the bare gun, as table rows
+## [label, value text, 1 better / -1 worse / 0 same]. Only what the parts change, weight always.
+## m = a soldier dictionary (or a made-up one with "mods"/"fit" to show one part alone).
+func mod_rows(weapon: String, m: Dictionary = {}, all := false) -> Array:
+	var bare := {"mods": {}, "fit": {weapon: {}}}
+	var r: Dictionary = ITEMS[weapon]
+	var out := []
+	var w := gun_weight(weapon, m)
+	var w0 := float(r["weight"])
+	out.append(["Váha", "%s kg" % kg_text(w) + ((" (%s%s)" % ["+" if w > w0 else "", kg_text(w - w0)]) if absf(w - w0) > 0.01 else ""), -1 if w > w0 + 0.01 else (1 if w < w0 - 0.01 else 0)])
+	# [label, factor, lower is better]
+	var melee := String(r.get("type", "")) == "melee"
+	var f := []
+	if r.has("damage") or weapon == "mine":
+		f.append(["Poškození", part_mult(weapon, "dmg", m) * (1.15 if melee and has_mod(weapon, "ergo", m) else 1.0), false])
+	if not melee and weapon != "mine" and weapon != "sentry":
+		f.append(["Rozptyl od boku", mod_spread(weapon, m), true])
+		f.append(["Rozptyl v míření", mod_spread(weapon, m, true), true])
+		if has_mod(weapon, "dvojnozka", m):
+			f.append(["Rozptyl na místě", mod_spread(weapon, m, true, false, true), true])
+		f.append(["Zpětný ráz", mod_kick(weapon, m), true])
+		f.append(["Rozptyl v dávce", mod_bloom(weapon, m), true])
+		f.append(["Klepání rukou", mod_sway(weapon, m), true])
+		f.append(["Do oka", 1.0 / part_mult(weapon, "ads", m), true])
+		f.append(["Přebíjení", mod_reload(weapon, m), true])
+		if r.has("heat"):
+			f.append(["Zahřívání", mod_heat(weapon, m), true])
+		if r.has("spinup"):
+			f.append(["Roztočení", part_mult(weapon, "spin", m), true])
+		if r.get("laser", false) or r.has("recharge"):
+			f.append(["Nabíjení", 1.0 / part_mult(weapon, "charge", m), true])
+		f.append(["Hluk výstřelu", mod_noise(weapon, m), true])
+		if r.has("heavy"):
+			f.append(["Chůze se zbraní", mod_heavy(weapon, m) / mod_heavy(weapon, bare), false])
+	f.append(["Tasení", part_mult(weapon, "draw", m), true])
+	if melee:
+		f.append(["Rychlost seku", 1.0 / (part_mult(weapon, "rate", m) * (0.8 if weapon == "stun_baton" and has_mod(weapon, "lehky", m) else 1.0)), false])
+		if has_mod(weapon, "ergo", m):
+			f.append(["Dosah", (float(r.get("reach", 1.7)) + 0.25) / float(r.get("reach", 1.7)), false])
+	if weapon == "mine":
+		f.append(["Dosah střepin", part_mult(weapon, "reach", m), false])
+		f.append(["Délka drátu", part_mult(weapon, "wire", m), false])
+		f.append(["Stavba", part_mult(weapon, "build", m), true])
+	if weapon == "sentry":
+		f.append(["Otáčení", part_mult(weapon, "turn", m), false])
+		f.append(["Dosah čidla", part_mult(weapon, "range", m), false])
+		f.append(["Odolnost", part_mult(weapon, "hp", m), false])
+		f.append(["Náboje", 1.5 if has_mod(weapon, "zasobnik", m) else 1.0, false])
+	for e in f:
+		var k := float(e[1])
+		var same := absf(k - 1.0) < 0.005
+		if same and not all:
+			continue
+		var better: bool = (k < 1.0) == bool(e[2])
+		out.append([e[0], "%d %%" % roundi(k * 100.0), 0 if same else (1 if better else -1)])
+	if r.has("ammo") or r.has("cap"):
+		var n := mag_size(weapon, m)
+		var n0 := mag_size(weapon, bare)
+		if n != n0 or all:
+			out.append(["Zásobník", "%d ran" % n if n == n0 else "%d ran (bez dílu %d)" % [n, n0], 1 if n > n0 else 0])
+	if weapon == "savle" and has_mod(weapon, "brus", m):
+		out.append(["Prořízne pancíř", "%d %%" % roundi(minf(0.9, float(r.get("cut", 0.0)) + float(MODS["brus"]["cut"])) * 100.0), 1])
+	if weapon == "stun_baton" and has_mod(weapon, "akumulator", m):
+		out.append(["Výboje", "+8", 1])
+	return out
+
+## One part on its own, as the same rows (for the hover text).
+func part_rows(weapon: String, mid: String) -> Array:
+	var fake := {"mods": {weapon: [mid]}, "fit": {weapon: {mod_slot(mid): mid}}, "strength": 30}
+	return mod_rows(weapon, fake)
 
 ## Puts an owned part on the gun (what was in its slot goes back to the box).
 func mount_mod(weapon: String, mod: String) -> bool:
@@ -1199,25 +1338,25 @@ func random_name(female: bool, r: RandomNumberGenerator) -> String:
 ## smazat ani přepsat nejdou. Jména a přezdívky jsou i v generátoru (FIRST_*, LAST_*, NICKS).
 const SQUAD_NAME := "Komando Štír"
 const SQUAD := [
-	{"label": "Velitel", "name": "Viktor „Kovadlina“ Brabec", "look": {"female": false, "hair": "buzz", "hair_color": 1,
+	{"label": "Velitel", "name": "Viktor „Kovadlina“ Brabec", "look": {"voice": 3, "female": false, "hair": "buzz", "hair_color": 1,
 		"beard": 2, "eye_color": 5, "skin": 1, "headgear": 3, "beret_color": 1, "top": 1, "pants": 1, "vest": 5,
 		"paint": 0, "tattoo": 6, "glasses": 3, "neck": 3, "mouth": 0, "flag": "cz"}},
-	{"label": "Kulometník", "name": "Igor „Buldok“ Hruška", "look": {"female": false, "hair": "none", "hair_color": 4,
+	{"label": "Kulometník", "name": "Igor „Buldok“ Hruška", "look": {"voice": 1, "female": false, "hair": "none", "hair_color": 4,
 		"beard": 4, "eye_color": 4, "skin": 0, "headgear": 7, "beret_color": 0, "top": 3, "pants": 0, "vest": 4,
 		"paint": 2, "tattoo": 1, "glasses": 0, "neck": 0, "mouth": 2, "flag": "cz"}},
-	{"label": "Stopař", "name": "Emil „Sova“ Mráz", "look": {"female": false, "hair": "short", "hair_color": 2,
+	{"label": "Stopař", "name": "Emil „Sova“ Mráz", "look": {"voice": 0, "female": false, "hair": "short", "hair_color": 2,
 		"beard": 1, "eye_color": 2, "skin": 3, "headgear": 4, "beret_color": 0, "top": 4, "pants": 1, "vest": 5,
 		"paint": 4, "tattoo": 0, "glasses": 0, "neck": 2, "mouth": 0, "flag": "sk"}},
-	{"label": "Radista", "name": "Ota „Cvrček“ Lacina", "look": {"female": false, "hair": "short", "hair_color": 5,
+	{"label": "Radista", "name": "Ota „Cvrček“ Lacina", "look": {"voice": 2, "female": false, "hair": "short", "hair_color": 5,
 		"beard": 0, "eye_color": 4, "skin": 0, "headgear": 6, "beret_color": 0, "top": 5, "pants": 2, "vest": 5,
 		"paint": 1, "tattoo": 0, "glasses": 2, "neck": 0, "mouth": 0, "flag": "cz"}},
-	{"label": "Odstřelovač", "name": "Bořek „Ticho“ Kolář", "look": {"female": false, "hair": "short", "hair_color": 7,
+	{"label": "Odstřelovač", "name": "Bořek „Ticho“ Kolář", "look": {"voice": 1, "female": false, "hair": "short", "hair_color": 7,
 		"beard": 3, "eye_color": 5, "skin": 1, "headgear": 7, "beret_color": 2, "top": 0, "pants": 3, "vest": 0,
 		"paint": 3, "tattoo": 0, "glasses": 0, "neck": 1, "mouth": 0, "flag": "pl"}},
-	{"label": "Ženista", "name": "Radek „Rachot“ Šimek", "look": {"female": false, "hair": "buzz", "hair_color": 2,
+	{"label": "Ženista", "name": "Radek „Rachot“ Šimek", "look": {"voice": 2, "female": false, "hair": "buzz", "hair_color": 2,
 		"beard": 1, "eye_color": 3, "skin": 0, "headgear": 0, "beret_color": 0, "top": 4, "pants": 0, "vest": 4,
 		"paint": 0, "tattoo": 2, "glasses": 0, "neck": 3, "mouth": 1, "flag": "cz"}},
-	{"label": "Zdravotnice", "name": "Hana „Jiskra“ Vránová", "look": {"female": true, "hair": "bun", "hair_color": 3,
+	{"label": "Zdravotnice", "name": "Hana „Jiskra“ Vránová", "look": {"voice": 1, "female": true, "hair": "bun", "hair_color": 3,
 		"beard": 0, "eye_color": 3, "skin": 1, "headgear": 2, "beret_color": 0, "top": 3, "pants": 1, "vest": 5,
 		"paint": 1, "tattoo": 7, "glasses": 0, "neck": 1, "mouth": 0, "flag": "cz"}},
 ]
@@ -1240,6 +1379,7 @@ func random_look(female: bool, r: RandomNumberGenerator) -> Dictionary:
 		"glasses": 0 if r.randf() < 0.75 else r.randi() % GLASSES.size(),
 		"neck": 0 if r.randf() < 0.6 else r.randi() % NECKS.size(),
 		"mouth": 0 if r.randf() < 0.85 else r.randi() % MOUTHS.size(),
+		"voice": r.randi() % VOICES_MALE.size(),
 	}
 
 ## Shows the chosen looks on a merc model (players in the mission, the menu preview).
@@ -1388,6 +1528,12 @@ const TALENTS := {
 	"polni_osetreni": ["Polní ošetření", "Při obvazování se hýbeš normální chůzí, ne jen pomalu."],
 	"opora_tymu": ["Opora týmu", "Spolubojovníkům do 10 m od tebe roste strach o čtvrtinu pomaleji."],
 	"technik_dronu": ["Technik dronu", "Strážce léčí dvakrát rychleji a až do tří čtvrtin zdraví, za misi tě zvedne dvakrát."],
+	# 2026-11-30 (Ari): Podpora - minihry v laboratoři a dílně na základně
+	"laborant": ["Laborant", "Analýza vzorku v laboratoři má širší pásmo a dá o čtvrtinu víc práce."],
+	"mechanik": ["Mechanik", "Kalibrace v dílně má širší zelenou zónu a dá o čtvrtinu víc práce."],
+	"pracant": ["Pracant", "Za den můžeš na základně odpracovat o polovinu víc."],
+	"vedouci_smeny": ["Vedoucí směny", "Laboratoře a dílna pracují o 10 % rychleji (za celý tým nejvýš o 20 %)."],
+	"vynalezce": ["Vynálezce", "Při skoro dokonalé práci občas najdeš kousek slitiny nebo Moskovia."],
 }
 ## 0.62 (Ari): the talent tree - four branches of five. A talent can be taken once the one before it
 ## in the branch is owned and the soldier has the rank of its tier (TREE_RANK). Nothing is taken back.
@@ -1397,6 +1543,7 @@ const TALENT_TREE := [
 	["Útočník", ["sprinter", "kocici_krok", "granatnik", "tichy_zabijak", "rvac"]],
 	["Přežití", ["houzevnaty", "felcar", "zelezne_nervy", "polni_osetreni", "druhy_dech"]],
 	["Specialista", ["mezek", "tezka_vaha", "nocni_oko", "sesty_smysl", "opora_tymu"]],
+	["Podpora", ["laborant", "mechanik", "pracant", "vedouci_smeny", "vynalezce"]],
 ]
 const TREE_RANK := [1, 2, 4, 6, 8]      # Vojín, Svobodník, Četař, Rotmistr, Kapitán
 const TREE_SWAP := {"sesty_smysl": "technik_dronu"}   # shown instead on the easy difficulty
@@ -2569,6 +2716,66 @@ func voice_of(sname: String, female: bool) -> String:
 	if female and sname in VOICE_MALE:
 		return ""
 	return sname
+
+## (0.72.9, 28. 11. 2026) Hlasy vojáků na výběr při tvorbě vojáka (merc["look"]["voice"], 0 = dřívější
+## Alex / Katty) a hlasy civilistů. Nahrávky: merc_<hláška>_<male|female>_v<hlas>_<n>.wav a
+## civ_<hláška>_<male|female>_v<hlas>_<n>.wav (n = varianty znění, 0..). Hlas 0 bez _v0_* bere
+## dřívější merc_<hláška>_<pohlaví>.wav; hlas bez nahrávek mluví hlasem 0. Nové hlasy jen NA KONEC.
+const VOICES_MALE := ["Alex (hluboký)", "Jakub (mladý, sytý)", "Matěj (rázný)", "Radan (starý veterán)"]
+const VOICES_FEMALE := ["Katty (jasná)", "Anet (nízká, tichá)", "Michaela (hluboká)", "Laura (energická)"]
+const CIV_VOICES := 4   # civilisté: hlasy 0..3 na pohlaví (0 = Radek / Kristýna)
+func voice_names(female: bool) -> Array:
+	return VOICES_FEMALE if female else VOICES_MALE
+
+func voice_i(look: Dictionary) -> int:
+	return clampi(int(look.get("voice", 0)), 0, voice_names(bool(look.get("female", false))).size() - 1)
+
+## Number of takes <prefix>_0.. in assets/sounds (cached).
+func _takes(prefix: String) -> int:
+	if not _voice_takes.has(prefix):
+		var n := 0
+		while ResourceLoader.exists("res://assets/sounds/%s_%d.wav" % [prefix, n]):
+			n += 1
+		_voice_takes[prefix] = n
+	return int(_voice_takes[prefix])
+
+var _last_take := {}
+## A random take of <prefix>_N, never the same one twice in a row; "" when there is none.
+func pick_take(prefix: String) -> String:
+	var n := _takes(prefix)
+	if n <= 0:
+		return ""
+	var i := randi() % n
+	if n > 1 and i == int(_last_take.get(prefix, -1)):
+		i = (i + 1 + randi() % (n - 1)) % n
+	_last_take[prefix] = i
+	return "%s_%d" % [prefix, i]
+
+## The soldier's line in his own voice ("" when there is no recording at all).
+func merc_line(line: String, look: Dictionary) -> String:
+	var female := bool(look.get("female", false))
+	var sex := "female" if female else "male"
+	var v := voice_i(look)
+	var s := pick_take("merc_%s_%s_v%d" % [line, sex, v])
+	if s == "" and v != 0:
+		s = pick_take("merc_%s_%s_v0" % [line, sex])
+	if s == "":
+		s = voice_of("merc_" + line, female)
+		if not ResourceLoader.exists("res://assets/sounds/%s.wav" % s):
+			s = ""
+	return s
+
+## A civilian's line: civ_<what>_<sex>_v<voice>_N, else the older single recording.
+func civ_line(what: String, female: bool, voice: int) -> String:
+	var sex := "female" if female else "male"
+	var s := pick_take("civ_%s_%s_v%d" % [what, sex, voice])
+	if s == "" and voice != 0:
+		s = pick_take("civ_%s_%s_v0" % [what, sex])
+	if s == "":
+		s = "civ_%s_%s" % [what, sex]
+		if not ResourceLoader.exists("res://assets/sounds/%s.wav" % s):
+			s = ""
+	return s
 
 ## A sound by name is there: its own file, or its takes <name>_0.. listed in VARIANTS.
 func has_sound(sname: String) -> bool:

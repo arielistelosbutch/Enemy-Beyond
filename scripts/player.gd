@@ -2079,13 +2079,15 @@ func _solo_strip() -> void:
 		if String(inv[s].get("id", "")) in SOLO_SPARE:
 			inv.erase(s)
 
-func carried_weight() -> int:
-	var w := int(Game.ITEMS[armor]["weight"]) if armor != "" else 0
-	var parts := 0.0
+## (2026-11-29) kilograms, parts on the guns included (Game.gun_weight); was rounded to whole kilograms,
+## so a 0,3 kg part added nothing.
+const OVER_MIN := 0.35       # (2026-11-29) the slowest an overloaded soldier gets
+var _overloaded := false
+func carried_weight() -> float:
+	var w := float(Game.ITEMS[armor]["weight"]) if armor != "" else 0.0
 	for s in inv:
-		w += int(Game.ITEMS[inv[s]["id"]]["weight"])
-		parts += Game.part_weight(inv[s]["id"], merc)      # (0.57) what is mounted on the guns
-	return w + roundi(parts)
+		w += Game.gun_weight(inv[s]["id"], merc)
+	return w
 
 ## Finds an item; belt before backpack (like UFO, the backpack is slow to reach).
 func find_item(pred: Callable) -> String:
@@ -2522,8 +2524,7 @@ func _pl_physics_process(delta: float) -> void:
 	if prone: shake *= 0.5
 	var wid: String = weapon().get("id", "")
 	if aiming and Game.has_mod(wid, "optika", merc): shake *= 0.6      # the scope steadies the picture
-	shake *= Game.part_mult(wid, "sway", merc)      # (0.57) a bayonet or a suppressor make the front heavy
-	if Game.has_mod(wid, "rukojet", merc) or Game.has_mod(wid, "pazba", merc) or Game.has_mod(wid, "tlumeni", merc) or Game.has_mod(wid, "brzda", merc) or Game.has_mod(wid, "ergo", merc) or Game.has_mod(wid, "kompenzator", merc): shake *= 0.8
+	shake *= Game.mod_sway(wid, merc)      # (0.57) a bayonet or a suppressor make the front heavy, a grip steadies (2026-11-29: one function with the Úpravy zbraní screen)
 	var held := _hold_breath(delta)      # (0.62) talent Zadržet dech
 	shake *= held
 	_sway = _sway.lerp(Vector2(randf_range(-1, 1), randf_range(-1, 1)) * shake * 0.02, delta * 2.0)
@@ -2616,24 +2617,31 @@ func _pl_physics_process(delta: float) -> void:
 	if busy_stand or _heal_still():
 		speed = 0.0
 	# heavy weapons slow you down
-	var heavy: float = Game.ITEMS[rh["id"]].get("heavy", 1.0) if not rh.is_empty() else 1.0
-	if not rh.is_empty() and Game.has_mod(rh["id"], "nosny", merc): heavy = 1.0 - (1.0 - heavy) * 0.6
+	var heavy: float = Game.mod_heavy(rh["id"], merc) if not rh.is_empty() else 1.0      # (nosný systém: Game.mod_heavy)
 	if Game.has_talent(merc, "tezka_vaha"): heavy = 1.0 - (1.0 - heavy) * 0.5
 	speed *= heavy
 	var w := carried_weight()
-	var strength := float(merc.get("strength", 30)) + (15.0 if Game.has_talent(merc, "mezek") else 0.0)
-	if w > strength:
-		speed *= max(0.45, strength / float(w))
+	var strength := Game.carry_cap(merc)
+	# (2026-11-29, Ari: "když je postava přetížená, není to znát") - the speed falls with the square
+	# of the overload (20 % over = 0,69×, 50 % over = 0,44×, at worst 0,35×), sprint drains faster,
+	# stamina comes back slower, and the soldier is told once when it starts
+	var over := w / maxf(strength, 1.0)
+	if over > 1.0:
+		speed *= maxf(OVER_MIN, 1.0 / (over * over))
+	if (over > 1.0) != _overloaded:
+		_overloaded = over > 1.0
+		if _overloaded and is_multiplayer_authority() and mission and mission.hud:
+			mission.hud.message("Jsi přetížený (%s / %s kg): jdeš pomaleji a rychleji se zadýcháš." % [Game.kg_text(w), Game.kg_text(strength)], 3.0)
 	if Game.veteran() and hp < max_hp * 0.6:
 		speed *= 0.6 + 0.4 * hp / (max_hp * 0.6)   # limping
-	var drain := 100.0 / sprint_time()
+	var drain := 100.0 / sprint_time() * maxf(1.0, over)
 	if sprint:
 		stamina = max(0.0, stamina - delta * drain)
 		breath = min(1.0, breath + delta * 0.22)
 	elif shield_up:
 		stamina = max(0.0, stamina - delta * drain * 0.12)      # (six kilos at arm's length)
 	else:
-		stamina = min(100.0, stamina + delta * 9.0)
+		stamina = min(100.0, stamina + delta * 9.0 / maxf(1.0, over))
 		# breath calms slowly (faster when standing still, crouched or prone)
 		var calm := 0.09 * (1.6 if dir.length() < 0.1 else 1.0) * (1.4 if crouching or prone else 1.0)
 		if Game.has_talent(merc, "sprinter"): calm *= 1.5
@@ -2984,7 +2992,7 @@ func _pl_laser_charge(delta: float) -> void:
 		var r: Dictionary = Game.ITEMS[w["id"]]
 		if not r.get("laser", false):
 			continue
-		var cap := Game.mag_size(w["id"])
+		var cap := Game.mag_size(w["id"], merc)
 		# X-WEP-001: a one-shot cell starts charging at once; a pulse reserve (the minigun) after a pause
 		if cap > 1 and _since_shot < 0.7:
 			continue
@@ -3230,8 +3238,8 @@ func _use_hand(slot: String, pressed: bool, just: bool, delta: float) -> void:
 					if fresh:
 						_pulled = false
 						Game.play_at(self, "empty", global_position, -6)
-						if Game.mag_size(it["id"]) > 1:
-							mission.hud.message("Laser je vybitý - nabíjí se doplna (%d/%d)" % [int(it.get("loaded", 0)), Game.mag_size(it["id"])], 1.5)
+						if Game.mag_size(it["id"], merc) > 1:
+							mission.hud.message("Laser je vybitý - nabíjí se doplna (%d/%d)" % [int(it.get("loaded", 0)), Game.mag_size(it["id"], merc)], 1.5)
 				elif rule.get("laser", false) and _laser_hold and not fresh:
 					pass      # charged while the trigger was held: it waits for a new pull
 				elif int(it.get("loaded", 0)) > 0 and it.get("pulse", false) and rule.has("pulses"):
@@ -3460,14 +3468,10 @@ func current_spread() -> float:
 	elif crouching: s *= 0.6
 	if aiming: s *= 0.5
 	elif rule.has("hip"): s *= float(rule["hip"])      # a scoped rifle from the hip goes anywhere
-	if Game.has_mod(wp["id"], "laser", merc): s *= 0.55 if not aiming else 0.9
-	if (aiming or bracing) and Game.has_mod(wp["id"], "optika", merc): s *= 0.6
-	if Game.has_mod(wp["id"], "dvojnozka", merc) and Vector2(velocity.x, velocity.z).length() < 0.3: s *= 0.5     # the bipod, standing still
-	if aiming and Game.has_mod(wp["id"], "dalkomer", merc): s *= 0.75      # the rangefinder (counts at long range, where a small error is metres)
+	# (2026-11-29) the parts (laser, optic, bipod standing still, rangefinder, red dot, focuser) - Game.mod_spread
+	s *= Game.mod_spread(wp["id"], merc, aiming, bracing, Vector2(velocity.x, velocity.z).length() < 0.3)
 	if semi and rule.get("modes", false): s *= 0.75       # single shots: steadier than a burst
-	if Game.has_mod(wp["id"], "kolimator", merc) or Game.has_mod(wp["id"], "holo", merc) or Game.has_mod(wp["id"], "zamerovac", merc): s *= 0.85      # a red-dot / tactical sight
 	if rule.has("heat"): s *= 1.0 + mg_heat * 0.5       # hot barrels throw the rounds wider
-	s *= Game.part_mult(wp["id"], "spread", merc)       # (0.57: the plasma focuser)
 	if bracing: s *= 0.55
 	if Vector2(velocity.x, velocity.z).length() > 0.5: s *= 1.8
 	if not gun_in("rh").is_empty() and not gun_in("lh").is_empty(): s *= 1.35    # two guns at once
@@ -3558,12 +3562,10 @@ func _pl_shoot(slot: String, wp: Dictionary, rule: Dictionary) -> void:
 	_vm_kick = 1.0
 	kick_mult = float(rule.get("kick", 1.0)) * (PULSE_KICK if _pulse_k < 1.0 else 1.0)
 	var spread := deg_to_rad(current_spread()) * (PULSE_SPREAD if _pulse_k < 1.0 else 1.0)
-	var grip := Game.has_mod(wp["id"], "rukojet", merc) or Game.has_mod(wp["id"], "pazba", merc) or Game.has_mod(wp["id"], "tlumeni", merc) or Game.has_mod(wp["id"], "brzda", merc) or Game.has_mod(wp["id"], "ergo", merc) or Game.has_mod(wp["id"], "kompenzator", merc)
-	if grip:
-		kick_mult *= 0.5
-	spread_bloom = min(5.0, spread_bloom + 0.7 * kick_mult * (0.6 if grip else 1.0) * (0.5 if Game.has_mod(wp["id"], "stabilizator", merc) else 1.0))
+	kick_mult *= Game.mod_kick(wp["id"], merc)
+	spread_bloom = min(5.0, spread_bloom + 0.7 * float(rule.get("kick", 1.0)) * (PULSE_KICK if _pulse_k < 1.0 else 1.0) * Game.mod_bloom(wp["id"], merc))
 	if rule.has("heat"):
-		mg_heat += float(rule["heat"]) * (PULSE_HEAT if _pulse_k < 1.0 else 1.0) * (0.6 if Game.has_mod(wp["id"], "chladic", merc) else 1.0) * Game.part_mult(wp["id"], "heat", merc)
+		mg_heat += float(rule["heat"]) * (PULSE_HEAT if _pulse_k < 1.0 else 1.0) * Game.mod_heat(wp["id"], merc)
 		if mg_heat >= 1.0 and not _mg_hot:
 			_mg_hot = true
 			Game.play_cut(self, String(VENT_SOUND[0]), global_position + Vector3.UP, float(VENT_SOUND[1]) - 4.0, float(VENT_SOUND[2]), float(VENT_SOUND[3]))      # (not the lizard's "hiss")
@@ -3573,9 +3575,9 @@ func _pl_shoot(slot: String, wp: Dictionary, rule: Dictionary) -> void:
 	var basis_ := cam.global_transform.basis
 	var muzzle := _muzzle(slot, rule)
 	var quiet := Game.has_mod(wp["id"], "tlumic", merc)
-	mission.noise(global_position, float(rule["noise"]) * (0.2 if quiet else 1.0) * (1.3 if Game.has_mod(wp["id"], "kompenzator", merc) else 1.0))
+	mission.noise(global_position, float(rule["noise"]) * Game.mod_noise(wp["id"], merc))
 	if rule.get("projectile", false):
-		var rs := spread * (0.7 if Game.has_mod(wp["id"], "pocitac", merc) else 1.0)
+		var rs := spread      # (the targeting computer is in Game.mod_spread)
 		var d := (-basis_.z).rotated(basis_.x, randf_range(-rs, rs) * 0.3).rotated(basis_.y, randf_range(-rs, rs) * 0.3).normalized()
 		mission.fire_rocket.rpc(muzzle, d, name, shell if shell != "" else String(rule["ammo"]))
 		Game.play_at(mission, rule["sound"], muzzle, 2)
@@ -4453,8 +4455,8 @@ func say(line: String, chance := 1.0) -> void:
 func _say_fx(line: String) -> void:
 	if mission == null:
 		return
-	var s := Game.voice_of("merc_" + line, merc.get("look", {}).get("female", false))
-	if s == "" or not ResourceLoader.exists("res://assets/sounds/%s.wav" % s):
+	var s := Game.merc_line(line, merc.get("look", {}))
+	if s == "":
 		return
 	Game.play_at(mission, s, global_position + Vector3(0, 1.6, 0), -1.0)
 
@@ -4679,7 +4681,7 @@ func _pl_lc_hum_tick() -> void:
 		_lc_hum.play()
 
 func _reload(wp: Dictionary, rule: Dictionary) -> void:
-	var cap := Game.mag_size(wp["id"])
+	var cap := Game.mag_size(wp["id"], merc)
 	if int(wp.get("loaded", 0)) >= cap:
 		return
 	if rule.get("laser", false):
@@ -4696,7 +4698,7 @@ func _reload(wp: Dictionary, rule: Dictionary) -> void:
 			if not is_instance_valid(self) or dead:
 				return
 			wp["cells"] = int(wp.get("cells", 0)) - 1
-			wp["loaded"] = Game.mag_size(wp["id"])
+			wp["loaded"] = Game.mag_size(wp["id"], merc)
 			Game.play_ui(self, "ping", -12))
 		return
 	var am := String(rule["ammo"])
@@ -4722,7 +4724,7 @@ func _reload(wp: Dictionary, rule: Dictionary) -> void:
 	var dig := slot.begins_with("p")
 	if rule.has("single"):
 		# shotgun / revolver: one round at a time (fire interrupts)
-		var t: float = float(rule["single"]) * fast * (0.7 if Game.has_mod(wp["id"], "nosic", merc) else 1.0) * (0.35 if Game.has_mod(wp["id"], "rychlonabijec", merc) else 1.0) + (Game.fetch_time(am, slot) * 0.5 if dig else 0.0)
+		var t: float = float(rule["single"]) * fast * Game.mod_reload(wp["id"], merc) + (Game.fetch_time(am, slot) * 0.5 if dig else 0.0)
 		if wp == item_in("rh") and inv.has("lh") and _rev_open < 0.05:
 			t += 0.5
 		Game.play_at(self, "reload", global_position, -12)
@@ -4740,7 +4742,7 @@ func _reload(wp: Dictionary, rule: Dictionary) -> void:
 			if int(wp["loaded"]) < cap:
 				_reload(wp, rule))
 		return
-	var t2: float = float(rule.get("reload", 1.5)) * fast * Game.part_mult(wp["id"], "reload", merc) + (Game.fetch_time(am, slot) if dig else 0.0)
+	var t2: float = float(rule.get("reload", 1.5)) * fast * Game.mod_reload(wp["id"], merc) + (Game.fetch_time(am, slot) if dig else 0.0)
 	var cycle := 0.0
 	if String(wp["id"]).begins_with("plasma_") and _since_shot < PLASMA_CYCLE:
 		cycle = PLASMA_CYCLE - _since_shot      # X-WEP-008: the interlock holds the magazine until the shot cycle dies down
@@ -5475,7 +5477,7 @@ func debug_refill() -> void:
 	for s in inv:
 		var it: Dictionary = inv[s]
 		if it.has("loaded") and Game.ITEMS.get(it["id"], {}).get("type", "") == "weapon":
-			it["loaded"] = Game.mag_size(it["id"])
+			it["loaded"] = Game.mag_size(it["id"], merc)
 			it.erase("drained")
 
 ## (0.80) 9: set the ST-01 down a step in front, facing where you look (it guards ±60° from there).

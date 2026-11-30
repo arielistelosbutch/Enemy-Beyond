@@ -881,12 +881,13 @@ func advance(days: float) -> bool:
 	# research
 	var r: Dictionary = data["research"]
 	if r["current"] != "":
-		r["progress"] = float(r["progress"]) + days * (1.0 + 0.5 * (count("laborator") - 1)) * bloc_k("research")
+		r["progress"] = float(r["progress"]) + days * (1.0 + 0.5 * (count("laborator") - 1)) * bloc_k("research") * crew_k()
 		if float(r["progress"]) >= research_days(r["current"]):
 			var done: String = r["current"]
 			r["done"].append(done)
 			r["current"] = ""
 			r["progress"] = 0.0
+			r["paid"] = 0.0
 			_log("Výzkum dokončen: " + RESEARCH[done]["name"])
 			if done == "ruda_planeta":
 				if pelikan():
@@ -1249,6 +1250,52 @@ func recall_craft(c: Dictionary, why := "") -> void:
 		_log(why)
 
 ## After the fight around the transport on the way. Returns the text for the globe.
+## (2026-11-29) Who jumps a transport on the way: not always only scouts. A raider takes one
+## scout's place, a Sklízeč two. There is always at least one bigger ship; the later in the war
+## and the harder the difficulty, the more raiders, and with an escort from a third into the war
+## a Sklízeč can come along. Alone without escort (the pilot just has to get away) only raiders.
+const SWARM_NAMES := {"scout": "průzkumník", "raider": "nájezdník", "harvester": "Sklízeč"}
+
+func escort_swarm(esc: int, rng: RandomNumberGenerator = null) -> Array:
+	if rng == null:
+		rng = RandomNumberGenerator.new()
+		rng.randomize()
+	var s := war_stage()
+	var dk: float = {"easy": 0.6, "normal": 1.0, "veteran": 1.3}.get(difficulty(), 1.0)
+	var n := 3 + (1 if float(data.get("day", 0.0)) > 20 else 0) + (1 if esc >= 2 else 0)
+	var out: Array = []
+	if esc > 0 and s >= 0.3 and rng.randf() < clampf((s - 0.2) * 0.9 * dk, 0.0, 0.75):
+		out.append("harvester")
+		n -= 2
+	var p_raid := clampf((0.25 + s * 0.45) * dk, 0.1, 0.8)
+	var raid_max := 1 if esc == 0 else n - 1          # at least one scout stays
+	var raids := 0
+	for i in n:
+		if raids < raid_max and rng.randf() < p_raid:
+			out.append("raider")
+			raids += 1
+		else:
+			out.append("scout")
+	if not "raider" in out and not "harvester" in out:
+		out[0] = "raider"
+	return out
+
+## "Sklízeč, 2× nájezdník a průzkumník"
+func swarm_text(kinds: Array) -> String:
+	var cnt := {}
+	for k in kinds:
+		cnt[k] = int(cnt.get(k, 0)) + 1
+	var parts := []
+	for k in ["harvester", "raider", "scout"]:
+		if cnt.has(k):
+			var nm: String = SWARM_NAMES[k]
+			parts.append(nm if int(cnt[k]) == 1 else "%d× %s" % [int(cnt[k]), nm])
+	if parts.is_empty():
+		return "UFO"
+	if parts.size() == 1:
+		return parts[0]
+	return ", ".join(parts.slice(0, parts.size() - 1)) + " a " + parts[-1]
+
 func escort_done(craft_id: int, outcome: String, tr_hp: float, lost_jets: int) -> String:
 	var c := craft_by_id(craft_id)
 	var txt := ""
@@ -1256,6 +1303,7 @@ func escort_done(craft_id: int, outcome: String, tr_hp: float, lost_jets: int) -
 		_repair_jet(5.0)
 	if not c.is_empty():
 		c["escort"] = maxi(0, int(c.get("escort", 0)) - lost_jets)
+		c.erase("swarm")
 	if outcome == "transport_down":
 		if not c.is_empty():
 			crafts().erase(c)
@@ -1277,6 +1325,30 @@ func escort_done(craft_id: int, outcome: String, tr_hp: float, lost_jets: int) -
 	save()
 	changed.emit()
 	return txt
+
+## (2026-11-29) The last fight before Mars (space_battle.gd): the Pelikán gets through and the
+## landing goes on, or it is shot up and turns back for the Earth (repairs 24 h, the mission stays).
+func space_done(outcome: String, lost_jets: int) -> String:
+	for i in lost_jets:
+		_repair_jet(5.0)
+	var txt := ""
+	if outcome == "transport_down":
+		data["mars_retry"] = float(data["day"]) + 1.0
+		txt = "Pelikán byl cestou k Marsu těžce zasažen a otočil se zpátky k Zemi. Opravy potrvají 24 h, pak může letět znovu."
+	elif outcome == "repelled":
+		txt = "Pelikán prolomil poslední blokádu UFO před Marsem a míří k velínu."
+	else:
+		txt = "UFO před Marsem se stáhla. Pelikán proletěl a míří k velínu."
+	if lost_jets > 0:
+		txt += " Ztraceno stíhaček: %d." % lost_jets
+	_log(txt)
+	save()
+	changed.emit()
+	return txt
+
+## hours until the Pelikán is mended after a lost space battle (0 = ready)
+func mars_retry_hours() -> float:
+	return maxf(0.0, (float(data.get("mars_retry", 0.0)) - float(data["day"])) * 24.0)
 
 func craft_by_id(id: int) -> Dictionary:
 	for c in crafts():
@@ -1373,6 +1445,17 @@ func buy_jet() -> bool:
 	order_jet("")
 	return true
 
+## (Ari 2026-11-29) Why a Sokol can't be bought from this purse ("" = it can): the same rules
+## and the same price for one's own money and for the base budget - only the purse differs.
+func jet_why(purse: int) -> String:
+	if not active:
+		return "Kampaň neběží."
+	if not jet_room():
+		return "Hangár je plný."
+	if purse < jet_price():
+		return "Chybí %d kr." % (jet_price() - purse)
+	return ""
+
 ## (0.7x) Room for one more Sokol in the hangar (bought or on the way)?
 func jet_room() -> bool:
 	return jets() + hulls_coming() < MAX_JETS
@@ -1382,7 +1465,7 @@ func order_jet(by: String) -> void:
 	if not data.has("orders"):
 		data["orders"] = []
 	data["orders"].append({"item": "craft_sokol", "at": float(data["day"]) + 1.0})
-	_log(("Objednána stíhačka Sokol - v hangáru bude zítra." if by == "" else "%s koupil ze svých peněz stíhačku Sokol - v hangáru bude zítra." % by))
+	_log(("Z rozpočtu základny objednána stíhačka Sokol - v hangáru bude zítra." if by == "" else "%s koupil ze svých peněz stíhačku Sokol - v hangáru bude zítra." % by))
 	save()
 	changed.emit()
 
@@ -2148,7 +2231,9 @@ func mission_done(id: int, success: bool, kills: int, captures: int, lost_mercs:
 	var rec_txt := ""
 	if m["type"] == "recovery":
 		rec_txt = _recovered(fallen_site.get("brought", []), success)
-	elif wiped and not success and not fallen_site.is_empty():
+	elif not success and not fallen_site.is_empty():
+		# (Ari 2026-11-30: „funguje ta záchranná mise? Nějak se neukazuje") not only when the whole
+		# team fell: whoever was left out there on a failed mission can be fetched with his kit
 		rec_txt = _add_recovery(m, fallen_site)
 	elif success and not (fallen_site.get("brought", []) as Array).is_empty():
 		# (Ari 2026-11-26) a man fell, the rest won: his kit comes home with the team, no carrying
@@ -2385,6 +2470,7 @@ func start_research(id: String) -> bool:
 	data["moskovium"] = moskovium() - mk
 	data["research"]["current"] = id
 	data["research"]["progress"] = 0.0
+	data["research"]["paid"] = 0.0
 	_log("Zahájen výzkum: " + RESEARCH[id]["name"])
 	save()
 	changed.emit()
@@ -2609,7 +2695,159 @@ func workshop_lines() -> int:
 
 ## Like the laboratories and research: one queue, and every further workshop makes it go half as fast again.
 func workshop_rate() -> float:
-	return 0.0 if workshop_lines() <= 0 else (1.0 + 0.5 * float(workshop_lines() - 1)) * bloc_k("workshop")
+	return 0.0 if workshop_lines() <= 0 else (1.0 + 0.5 * float(workshop_lines() - 1)) * bloc_k("workshop") * crew_k()
+
+## (Ari 2026-11-30: „základna je malá a nedá se tam dát tolik laboratoří… možnost investice vojáků
+## ze své kapsy pro zrychlení výzkumu, to samé pro dílny") the mercenaries pay overtime out of their
+## own pay: every step buys half a day of work at one laboratory / workshop. At most half of the
+## project (or of the piece in the workshop) can be bought, so the rooms still matter.
+const INVEST_STEP := 0.5         # days of work per payment
+const INVEST_MAX := 0.5          # share of the project / piece that money can buy
+const INVEST_WS_DAY := 260       # workshop: credits per day of work (x econ)
+
+func invest_price(kind: String) -> int:
+	if kind == "research":
+		var cur := String(data["research"]["current"])
+		if cur == "":
+			return 0
+		var per_day := maxf(120.0, 2.0 * float(research_cost(cur)) / maxf(research_days(cur), 0.5))
+		return int(round(per_day * INVEST_STEP / 10.0) * 10)
+	return int(round(INVEST_WS_DAY * econ() * INVEST_STEP / 10.0) * 10)
+
+## How many more steps the money can buy now (0 = nothing running, or the half is bought already).
+func invest_left(kind: String) -> int:
+	if kind == "research":
+		var cur := String(data["research"]["current"])
+		if cur == "":
+			return 0
+		var room := minf(research_days(cur) * INVEST_MAX - float(data["research"].get("paid", 0.0)),
+			research_days(cur) - float(data["research"]["progress"]))
+		return maxi(0, int(floor(room / INVEST_STEP + 0.001)))
+	var made := _made_orders()
+	if made.is_empty():
+		return 0
+	var o: Dictionary = made[0]
+	var room2 := minf(_order_each(o) * INVEST_MAX - float(o.get("rush", 0.0)), float(o.get("work", 0.0)))
+	return maxi(0, int(ceil(room2 / INVEST_STEP - 0.001)))
+
+## Host / solo: spends `steps` paid steps (the money is already taken by Net.invest). Returns the text
+## for the log, "" when nothing ran.
+func invest(kind: String, steps: int, who: String) -> String:
+	steps = mini(steps, invest_left(kind))
+	if steps <= 0:
+		return ""
+	var d := INVEST_STEP * steps
+	var txt := ""
+	if kind == "research":
+		var r: Dictionary = data["research"]
+		r["paid"] = float(r.get("paid", 0.0)) + d
+		r["progress"] = minf(float(r["progress"]) + d, research_days(String(r["current"])))
+		txt = "%s zaplatil vědcům přesčasy (%s): +%s dne práce." % [who, RESEARCH[String(r["current"])]["name"], ("%.1f" % d).replace(".", ",")]
+	else:
+		var o: Dictionary = _made_orders()[0]
+		o["rush"] = float(o.get("rush", 0.0)) + d
+		txt = "%s zaplatil dílně přesčasy (%s): +%s dne práce." % [who, queue_name(String(o["item"])), ("%.1f" % d).replace(".", ",")]
+		_workshop_tick(0.0, d)
+	_log(txt)
+	save()
+	changed.emit()
+	return txt
+
+## (Ari 2026-11-30: „minihry v laboratoři nebo dílně… aby se měli jak zabavit a nemuseli jen čekat
+## na hostitele") a mercenary on the base helps the scientists (analysis of a sample) or the technicians
+## (calibration). A round gives work into the SAME half of the project as the paid overtime (so money
+## and minigames together still can't do more than half), and each player only so much per game day.
+const MINI_ROUND := 0.1          # days of work for a perfect round
+const MINI_DAY := 0.75           # one player's minigame work per game day (Pracant x1.5)
+const MINI_SKILL := 1.25         # Laborant in the lab / Mechanik in the workshop: more per round
+const MINI_FIND := 0.15          # Vynálezce: a perfect round finds alloys / Moskovium this often
+
+## Days of work still open in the shared half (overtime + minigames).
+func overtime_room(kind: String) -> float:
+	if kind == "research":
+		var cur := String(data["research"]["current"])
+		if cur == "":
+			return 0.0
+		return maxf(0.0, minf(research_days(cur) * INVEST_MAX - float(data["research"].get("paid", 0.0)),
+			research_days(cur) - float(data["research"]["progress"])))
+	var made := _made_orders()
+	if made.is_empty():
+		return 0.0
+	var o: Dictionary = made[0]
+	return maxf(0.0, minf(_order_each(o) * INVEST_MAX - float(o.get("rush", 0.0)), float(o.get("work", 0.0))))
+
+func _mini_key(m: Dictionary) -> String:
+	var k := str(m.get("uid", ""))
+	return k if k != "" else str(m.get("name", "?"))
+
+## What a player may still do today (days of work).
+func mini_today(m: Dictionary) -> float:
+	var cap := MINI_DAY * (1.5 if Game.has_talent(m, "pracant") else 1.0)
+	var rec: Array = data.get("mini", {}).get(_mini_key(m), [])
+	if rec.size() == 2 and int(rec[0]) == int(floor(float(data["day"]))):
+		return maxf(0.0, cap - float(rec[1]))
+	return cap
+
+## Host / solo: one finished round. quality 0..1. Returns {"days", "txt", "find"} ("txt" "" = nothing ran).
+func mini_work(kind: String, quality: float, m: Dictionary) -> Dictionary:
+	var out := {"days": 0.0, "txt": "", "find": ""}
+	if not kind in ["research", "workshop"]:
+		return out
+	var skill := "laborant" if kind == "research" else "mechanik"
+	var d := MINI_ROUND * clampf(quality, 0.0, 1.0) * (MINI_SKILL if Game.has_talent(m, skill) else 1.0)
+	d = minf(d, minf(overtime_room(kind), mini_today(m)))
+	if d < 0.005:
+		return out
+	var who := str(m.get("name", "?"))
+	var day := int(floor(float(data["day"])))
+	var book: Dictionary = data.get("mini", {})
+	var key := _mini_key(m)
+	var rec: Array = book.get(key, [])
+	var done := float(rec[1]) if rec.size() == 2 and int(rec[0]) == day else 0.0
+	book[key] = [day, done + d]
+	data["mini"] = book
+	var what := ""
+	if kind == "research":
+		var r: Dictionary = data["research"]
+		r["paid"] = float(r.get("paid", 0.0)) + d
+		r["progress"] = minf(float(r["progress"]) + d, research_days(String(r["current"])))
+		what = RESEARCH[String(r["current"])]["name"]
+	else:
+		var o: Dictionary = _made_orders()[0]
+		o["rush"] = float(o.get("rush", 0.0)) + d
+		what = queue_name(String(o["item"]))
+		_workshop_tick(0.0, d)
+	out["days"] = d
+	out["txt"] = "+%d h práce (%s)" % [int(round(d * 24.0)), what]
+	if quality >= 0.8 and Game.has_talent(m, "vynalezce") and "slitiny" in data["research"]["done"] and randf() < MINI_FIND:
+		if kind == "research" and "moskovium" in data["research"]["done"]:
+			data["moskovium"] = moskovium() + 5
+			out["find"] = "Vynálezce: z vzorku jsi vytáhl 5 g Moskovia."
+		else:
+			var found: Dictionary = data.get("found", {})
+			found["slitiny"] = int(found.get("slitiny", 0)) + 1
+			data["found"] = found
+			out["find"] = "Vynálezce: z odpadu jsi slil kus vetřelecké slitiny."
+		_log("%s - %s" % [who, out["find"]])
+	save()
+	changed.emit()
+	return out
+
+## Vedoucí směny: every mercenary of the campaign with it (not fallen) +10 % to the laboratories and
+## the workshop, at most +20 %.
+func crew_k() -> float:
+	var n := 0
+	var seen := {}
+	for k in data.get("mercs", {}):
+		var m: Dictionary = data["mercs"][k]
+		if m.get("gone", false):
+			continue
+		seen[str(m.get("uid", k))] = true
+		if Game.has_talent(m, "vedouci_smeny"):
+			n += 1
+	if not Game.merc.is_empty() and not seen.has(str(Game.merc.get("uid", "?"))) and Game.has_talent(Game.merc, "vedouci_smeny"):
+		n += 1
+	return 1.0 + 0.1 * float(mini(n, 2))
 
 ## Workshop pieces that are built around a stock item (X-WEP-010: every PG-01 takes one PL-MAG-01).
 const MAKE_EATS := {"plasma_grenade": {"plasma_cell": 1}}
@@ -2779,12 +3017,12 @@ func _made_orders() -> Array:
 	return (data.get("orders", []) as Array).filter(func(o): return o.get("made", false))
 
 ## Work on the queue: the first piece, then the next one (a line of n pieces makes them one by one).
-func _workshop_tick(days: float) -> bool:
+func _workshop_tick(days: float, extra := 0.0) -> bool:
 	var rate := workshop_rate()
 	var now := float(data["day"])
 	var done := []        # one entry per finished piece (the order it came from)
 	var gone := []        # lines with nothing left to make
-	var left := days * rate
+	var left := days * rate + extra      # (extra: overtime paid by the mercenaries, `invest`)
 	for o in _made_orders():
 		if not o.has("work"):
 			o["work"] = maxf(0.01, float(o.get("at", now)) - now + days)      # (older saves: what was left)
@@ -2796,6 +3034,7 @@ func _workshop_tick(days: float) -> bool:
 				break
 			left -= w
 			done.append(o)
+			o.erase("rush")         # (the next piece may take overtime again)
 			var pays: Array = o.get("pays", [])
 			if pays.size() >= order_n(o):
 				pays.pop_front()        # (the finished piece's price: kept, the rest stay refundable)

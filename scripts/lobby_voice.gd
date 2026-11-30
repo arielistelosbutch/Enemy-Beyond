@@ -26,6 +26,12 @@ var opened_at := 0
 var _retries := 0
 var _since_open := 0
 var dbg_rx := PackedFloat32Array()
+# (2026-11-28) diagnostics for the performance log (is it the line, the game, or the microphone?)
+var _cap_last_ms := 0       # last time the microphone delivered anything
+var _cap_gap := 0           # longest wait for the microphone since the last report (ms)
+var _snap := {}             # peer -> stats at the last report
+var _sent_snap := 0
+var _disc_snap := 0
 var _no_game := false
 
 func _ready() -> void:
@@ -78,6 +84,11 @@ func _process(delta: float) -> void:
 	var fresh := PackedFloat32Array()
 	var n := capture.get_frames_available() if capture else 0
 	_frames_acc += n
+	var now_ms := Time.get_ticks_msec()
+	if n > 0:
+		if _cap_last_ms > 0:
+			_cap_gap = maxi(_cap_gap, now_ms - _cap_last_ms)
+		_cap_last_ms = now_ms
 	# Windows sometimes opens the device silently dead: try again a few times
 	_since_open += n
 	if _since_open == 0 and Time.get_ticks_msec() - opened_at > 2500 and _retries < 3:
@@ -222,6 +233,50 @@ func _pump(delta: float) -> void:
 			_chan.erase(k)
 			continue
 		(ch["rx"] as DSP.Rx).pump(delta)
+
+## (2026-11-28) Lines for the performance log's 30 s summary: my microphone (does it deliver
+## the full mix rate, did the capture overflow, longest wait for data) and for every teammate
+## what came in and how it played (lost on the line, came too late, the sound card ran dry =
+## audible holes, the cushion and the measured jitter). Network loss/jitter from ENet too.
+func voice_report() -> PackedStringArray:
+	var out := PackedStringArray()
+	if not Net.is_online():
+		return out
+	var mix := AudioServer.get_mix_rate()
+	var disc := capture.get_discarded_frames() if capture else 0
+	if mic != null:
+		out.append("    hlas – můj mikrofon: %d / %d vzorků za s%s, přetečení %d, nejdelší čekání %d ms, odesláno %d paketů, režim %s" % [
+			frames_in, int(mix), " (MÁLO – mikrofon nestíhá, zkus ve Windows nastavit 48 kHz)" if frames_in > 0 and frames_in < mix * 0.97 else "",
+			disc - _disc_snap, _cap_gap, sent - _sent_snap, "otevřený" if Game.voice_mode == "open" or Game.mic_live else ("Tab" if Game.voice_mode != "off" else "vypnutý")])
+	else:
+		out.append("    hlas – můj mikrofon zavřený, odesláno %d paketů" % (sent - _sent_snap))
+	_disc_snap = disc
+	_sent_snap = sent
+	_cap_gap = 0
+	var vm := _mission_voice()
+	var peers := {}
+	for k in _chan:
+		peers[k] = _chan[k]["rx"]
+	if vm:
+		for k in vm._chan:
+			peers[k] = vm._chan[k]["rx_near"]
+	for k in peers:
+		var rx: DSP.Rx = peers[k]
+		var cur := {"r": rx.received, "l": rx.lost, "late": rx.late, "g": rx.gaps, "d": rx.dropped, "u": rx.underruns}
+		var old: Dictionary = _snap.get(k, {"r": 0, "l": 0, "late": 0, "g": 0, "d": 0, "u": 0})
+		if rx.received < int(old["r"]):
+			old = {"r": 0, "l": 0, "late": 0, "g": 0, "d": 0, "u": 0}    # a new channel (new mission)
+		_snap[k] = cur
+		var got: int = cur["r"] - int(old["r"])
+		if got <= 0:
+			continue
+		var line: Dictionary = Net.line_of(k) if multiplayer.is_server() else Net.line_of(1)
+		out.append("    hlas od %s: přišlo %d paketů (%.0f s řeči), ztracených %d, pozdě %d, vyschlo %d, přeskočeno %d → slyšitelných děr %d | polštář %d ms, kolísání hlasu %d ms, nejhorší snímek %d ms | síť k hostiteli: ping %d ms ±%s ms, ztráty %s" % [
+			str(Net.roster.get(k, {}).get("name", k)), got, got * Voice.CHUNK, cur["l"] - int(old["l"]), cur["late"] - int(old["late"]),
+			cur["u"] - int(old["u"]), cur["d"] - int(old["d"]), cur["g"] - int(old["g"]) + cur["l"] - int(old["l"]),
+			int(rx.target() * 1000.0), int(rx.jitter * 1000.0), int(DSP.Rx.worst * 1000.0),
+			Net.ping_of(k if multiplayer.is_server() else Net.my_id()), str(line.get("var", "?")), ("%.1f %%" % (float(line["loss"]) * 100.0)) if line.has("loss") else "?"])
+	return out
 
 ## (0.70) Line quality towards each teammate's voice: lost / late / ran dry, and the cushion.
 func quality(peer: int) -> Dictionary:

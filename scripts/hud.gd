@@ -1847,17 +1847,17 @@ func _refresh_inventory() -> void:
 			elif it.has("uses"): cnt = "%dx" % int(it["uses"])
 		UiSkin.item_tile(b, it.get("id", ""), "(prázdné)" if it.is_empty() else Game.ITEMS[it["id"]]["short"], key, cnt)
 		b.modulate = Color(1.6, 1.4, 0.6) if s == held_slot else Color(1, 1, 1)
-	var w: int = p.carried_weight()
-	var cap := int(p.merc.get("strength", 30))
+	var w: float = p.carried_weight()      # (2026-11-29) parts on the guns included, tenths of a kilo
+	var cap := Game.carry_cap(p.merc)
 	inv_info.text = "PŘETÍŽEN - pomalejší pohyb" if w > cap else ""
 	if held_slot != "":
 		inv_info.text += ("   " if inv_info.text != "" else "") + "Vybráno: " + Game.ITEMS[p.inv[held_slot]["id"]]["name"]
 	inv_info.add_theme_color_override("font_color", RED if w > cap else TEXT)
 	if _inv_status:
-		_inv_status.text = ("Váha %d / %d kg" % [w, cap]).to_upper()
+		_inv_status.text = ("Váha %s / %s kg" % [Game.kg_text(w), Game.kg_text(cap)]).to_upper()
 		_inv_status.add_theme_color_override("font_color", UiSkin.BAD if w > cap else UiSkin.DIM)
 		_inv_wbar.max_value = maxf(cap, 1)
-		_inv_wbar.value = mini(w, cap)
+		_inv_wbar.value = minf(w, cap)
 		var fs := StyleBoxFlat.new()
 		fs.bg_color = UiSkin.BAD if w > cap else TEXT
 		_inv_wbar.add_theme_stylebox_override("fill", fs)

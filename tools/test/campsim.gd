@@ -11,6 +11,7 @@ const SAVE := "user://campaign.cfg"
 var C
 var G
 var N
+var MET := {}     # block -> race -> how many met (all runs)
 var M          # a mission script instance (only for _crew)
 var R := RandomNumberGenerator.new()
 var verbose := false
@@ -207,6 +208,13 @@ func _fight(m: Dictionary, players: int, p_win: float) -> void:
 			crew.append("zombie")
 	if mt == "mars":
 		crew = ["myslodej", "bijec", "bijec", "kolos"]
+	# (2026-11-30) who the team meets, by 30-day block of the war
+	var blk := int(float(C.data["day"]) / 30.0)
+	for a in crew:
+		var rk := String(a).trim_suffix("_velitel")
+		if not MET.has(blk):
+			MET[blk] = {}
+		MET[blk][rk] = int(MET[blk].get(rk, 0)) + 1
 	var p := clampf(p_win - 0.025 * maxi(0, crew.size() - 5) / float(players), 0.15, 0.97)
 	if mt == "mars":
 		p = p_win * 0.75
@@ -328,6 +336,16 @@ func report(diff: String, players: int, pw: float, res: Array) -> void:
 			print("[SIM]   %s začato den: medián %d (%d/%d běhů)" % [k, int(a[a.size() / 2]), a.size(), res.size()])
 	for s in stalls:
 		print("[SIM]   uvízlo: %s ×%d" % [s, stalls[s]])
+	var blks: Array = MET.keys()
+	blks.sort()
+	for b in blks:
+		var tot := 0
+		for k in MET[b]:
+			tot += int(MET[b][k])
+		var parts := []
+		for k in MET[b]:
+			parts.append("%s %d%%" % [k, int(100.0 * float(MET[b][k]) / maxf(tot, 1))])
+		print("[SIM]   potkaní den %d-%d: %s" % [int(b) * 30, int(b) * 30 + 29, ", ".join(parts)])
 	print("[SIM]   nejnižší rozpočet při měsíčním hlášení: %d" % low)
 	var sums := {}
 	for r in res:

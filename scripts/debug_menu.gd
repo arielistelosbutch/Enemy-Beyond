@@ -137,6 +137,8 @@ func _open() -> void:
 			_btn("+1 den", func(): _days(1.0))
 			_btn("+7 dní", func(): _days(7.0))
 			_btn("Nová mise hned", _new_mission)
+			if get_tree().current_scene != null and get_tree().current_scene.has_method("begin_space"):
+				_btn("Bitva před Marsem (hned)", _space_now)
 		else:
 			_dim("(kampaň mění jen hostitel)")
 	_head("MŮJ VOJÁK")
@@ -261,6 +263,17 @@ func _new_mission() -> void:
 		if not ms.is_empty():
 			Campaign.data["missions"].append(ms)
 			Campaign.mission_found.emit(ms), "Nová mise je na glóbu.")
+
+## (2026-11-29) the space battle before Mars straight from the globe: with the Mars mission when it
+## is on the globe (after the win the team lands), without it back to the globe
+func _space_now() -> void:
+	var m := {}
+	for mm in Campaign.data.get("missions", []):
+		if String(mm.get("type", "")) == "mars":
+			m = mm
+	Campaign.data["mars_retry"] = 0.0
+	_close()
+	get_tree().current_scene.begin_space(m)
 
 # ---- soldier -------------------------------------------------------------------------------
 func _promote() -> void:

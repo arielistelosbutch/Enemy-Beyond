@@ -492,6 +492,8 @@ func _lab(a: Vector3, w: float) -> void:
 	_terminal(a + Vector3(w * 0.76, 0, 0.45), 0.0, "research", "Laboratoř: strom výzkumu", Color(0.4, 1.0, 0.6))
 	_monitor_wall(a + Vector3(w * 0.76, 0, 0.08), 0.0, 1, 2.6)
 	_terminal(a + Vector3(0.45, 0, 2.2), PI / 2, "ency", "Encyklopedie", Color(0.6, 0.85, 1.0))
+	# 2026-11-30 (Ari): the analysis bench - a minigame that adds work to the research
+	_terminal(a + Vector3(1.6, 0, 0.45), 0.0, "lab_game", "Analýza vzorku: pomoct s výzkumem", Color(0.5, 1.0, 0.8))
 	for k in 3:
 		_cabinet(a + Vector3(w - 0.4, 0, 1.0 + k * 1.0), -PI / 2, Color(0.3, 0.5, 0.85) if k != 1 else Color(0.2, 0.22, 0.25))
 	_desk(a + Vector3(2.2, 0, w - 1.0), PI)
@@ -546,6 +548,8 @@ func _workshop(a: Vector3, w: float) -> void:
 	for k in 3:
 		_crate(a + Vector3(1.0 + k * 1.1, 0, w - 0.9), 0.9)
 	_cabinet(a + Vector3(w - 0.4, 0, w - 1.5), -PI / 2, Color(0.2, 0.22, 0.25))
+	# 2026-11-30 (Ari): the calibration bench - a minigame that adds work to the workshop
+	_terminal(a + Vector3(w * 0.76, 0, 0.45), 0.0, "ws_game", "Kalibrace: pomoct v dílně", Color(1.0, 0.75, 0.3))
 	# the technicians: at the benches, the crates (kneeling), the gun rack
 	var crew := "dil%d" % int(a.x * 100 + a.z)
 	_post(crew, "tech", a + Vector3(3.2, 0, w * 0.55 - 0.85), Vector3(0, 0, 1), "interact")
