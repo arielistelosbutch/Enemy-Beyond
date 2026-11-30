@@ -1310,12 +1310,16 @@ func _far_point(rng: RandomNumberGenerator, min_d: float) -> Vector3:
 ## The alien groups, as in the old game: who serves with whom, and the terror
 ## creature each group brings. "from": campaign month from which the group appears (0.61, Ari: the war
 ## opens with the Šediváci alone, the Levité come in the 2nd month, Ještěřani 3rd, Bijci and Myslodějové 4th).
+## (Ari 2026-11-30: „dlouho byli Šediváci, pak na chvíli Ještěřani a bum, chvíli na to Bijci.
+## Skoro jsme si neužili Levity, Nádory, Ohnivce.") "from" = the campaign DAY a group joins the war
+## (was the month: Levité and Ještěřani each had a month, Bijci and Myslodějové came together).
+## Each new group rules the sky for a while (`group_weight`), the older ones fade but never go.
 const GROUPS := {
 	"sedaci": {"name": "Šediváci", "soldier": "grey", "officer": "grey_velitel", "beast": "diskoll", "terror": "diskoll", "from": 0},
-	"levite": {"name": "Levité", "soldier": "levit", "officer": "levit_velitel", "beast": "ohar", "terror": "ohar", "from": 1},
-	"jestetani": {"name": "Ještěřani", "soldier": "jestetan", "officer": "jestetan_velitel", "beast": "lihnoun", "terror": "lihnoun", "from": 2},
-	"bijci": {"name": "Bijci", "soldier": "bijec", "officer": "bijec_velitel", "beast": "nador", "terror": "ohnivec", "from": 3},
-	"myslodejove": {"name": "Myslodějové", "soldier": "bijec", "officer": "myslodej", "beast": "kolos", "terror": "kolos", "from": 3},
+	"levite": {"name": "Levité", "soldier": "levit", "officer": "levit_velitel", "beast": "ohar", "terror": "ohar", "from": 18},
+	"jestetani": {"name": "Ještěřani", "soldier": "jestetan", "officer": "jestetan_velitel", "beast": "lihnoun", "terror": "lihnoun", "from": 42},
+	"bijci": {"name": "Bijci", "soldier": "bijec", "officer": "bijec_velitel", "beast": "nador", "terror": "ohnivec", "from": 68},
+	"myslodejove": {"name": "Myslodějové", "soldier": "bijec", "officer": "myslodej", "beast": "kolos", "terror": "kolos", "from": 92},
 }
 
 var crew_style := ""
@@ -1333,6 +1337,36 @@ const SABOTAGE_EASY := [3, 1.0, 7]
 const BASE_WAVES := 1
 const RECOVERY_MOST := 2        # survivors on a recovery mission: at most 2 + one per mercenary
 const WAVE_BREATHER := 30.0
+## The campaign day for the crews (outside a campaign: late war, everybody comes).
+func war_day() -> float:
+	if Campaign.active:
+		return float(Net.mission_params.get("day", Campaign.data.get("day", 0.0)))
+	return 999.0
+
+## How often a group comes, `day` days into the war: the newest one rules the sky for its first
+## month (x2), then it shares it, and every group fades slowly to a third (never gone).
+const GROUP_FRESH := 30.0
+const GROUP_FADE := 100.0
+const GROUP_MIN := 0.3
+static func group_weight(g: String, day: float) -> float:
+	var age := day - float(GROUPS[g]["from"])
+	if age < 0.0:
+		return 0.0
+	if age < GROUP_FRESH:
+		return 2.0
+	return maxf(GROUP_MIN, 1.0 - (age - GROUP_FRESH) / GROUP_FADE)
+
+static func pick_weighted(pool: Dictionary, rng: RandomNumberGenerator) -> String:
+	var sum := 0.0
+	for k in pool:
+		sum += float(pool[k])
+	var x := rng.randf() * sum
+	for k in pool:
+		x -= float(pool[k])
+		if x <= 0.0:
+			return String(k)
+	return String(pool.keys()[0])
+
 ## Who is on board: one group per ship, soldiers, an officer on bigger ships,
 ## their beasts or machines; on terror missions their terror creatures.
 func _crew(count: int, rng: RandomNumberGenerator) -> Array:
@@ -1347,17 +1381,16 @@ func _crew(count: int, rng: RandomNumberGenerator) -> Array:
 		var keep := mini(sv.size(), RECOVERY_MOST + roster().size())
 		crew_group = String(mp.get("group", ""))
 		return sv.slice(0, keep)
-	var month := int(Campaign.data.get("month", 0)) if Campaign.active else 3
+	var day := war_day()
 	var gid: String = mp.get("group", "")
 	if gid == "" or not GROUPS.has(gid):
-		var pool := []
+		var pool := {}
 		for g in GROUPS:
-			if int(GROUPS[g]["from"]) <= month:
-				pool.append(g)
-		if mt == "terror" and "jestetani" in pool:
-			pool.append("jestetani")     # the lizards and their hatchlings love a town
-			pool.append("jestetani")
-		gid = pool[rng.randi() % pool.size()]
+			if float(GROUPS[g]["from"]) <= day:
+				pool[g] = group_weight(g, day)
+		if mt == "terror" and pool.has("jestetani"):
+			pool["jestetani"] = float(pool["jestetani"]) * 1.6     # the lizards and their hatchlings love a town
+		gid = pick_weighted(pool, rng)
 	var g: Dictionary = GROUPS[gid]
 	var out := []
 	var big: bool = count >= 5 or mt in ["landed", "bug"] or String(mp.get("ufo", "")) == "harvester"
@@ -1386,11 +1419,11 @@ func _crew(count: int, rng: RandomNumberGenerator) -> Array:
 		elif r < 0.37:
 			crew_style = "úderka"
 			out.append(g["officer"])
-		elif r < 0.5 and (not Campaign.active or month >= 1):
+		elif r < 0.5 and (not Campaign.active or day >= 18.0):
 			crew_style = "hosté"
 			var others := []
 			for og in GROUPS:
-				if og != gid and int(GROUPS[og]["from"]) <= month:
+				if og != gid and float(GROUPS[og]["from"]) <= day:
 					others.append(og)
 			if not others.is_empty():
 				var o: Dictionary = GROUPS[others[rng.randi() % others.size()]]
@@ -1403,7 +1436,8 @@ func _crew(count: int, rng: RandomNumberGenerator) -> Array:
 				out.append(g["officer"])
 			for i in (rng.randi_range(1, 2) if count >= 4 else (1 if rng.randf() < 0.5 else 0)):
 				out.append(g["beast"])
-		if gid == "bijci" and count >= 6:
+		# (2026-11-30) the Bijci bring their fire-beast more often (it was almost never seen)
+		if gid == "bijci" and not "ohnivec" in out and (count >= 6 or (count >= 3 and rng.randf() < 0.5)):
 			out.append("ohnivec")
 	while out.size() < count:
 		out.append(g["soldier"])
@@ -3704,7 +3738,7 @@ func _end(success: bool, why: String, airlift := false, abandoned := false) -> v
 				lt[it] = int(lt.get(it, 0)) + int(gear_found[it])
 			else:
 				to_armory[it] = int(gear_found[it])
-		camp = Campaign.mission_done(int(Net.mission_params.get("id", -1)), success, tk, tc, lost, civ_saved, civ_dead, crew_names, lt, wiped, kits, q, gl, kits_locker, _fallen_site(wiped and not success, gl, success))
+		camp = Campaign.mission_done(int(Net.mission_params.get("id", -1)), success, tk, tc, lost, civ_saved, civ_dead, crew_names, lt, wiped, kits, q, gl, kits_locker, _fallen_site(not success, gl, success))  # (2026-11-30: any failed mission with fallen men, not only a wiped team)
 		camp += Campaign.gear_brought(to_armory)
 		# what came out of their own lockers: each one crosses it off his own list
 		for peer in gl:
@@ -4697,6 +4731,12 @@ func use_terminal(tm: Dictionary) -> void:
 			hud.open_screen(ResearchScreen.open(hud))
 		"ency":
 			hud.open_screen(Encyclopedia.open(hud))
+		"lab_game", "ws_game":
+			# 2026-11-30 (Ari): minigames that add work to the research / the workshop
+			if not home():
+				hud.message("Teď není čas - základna je pod útokem.", 2.5)
+				return
+			hud.open_screen(MiniGame.open(hud, "research" if String(tm["kind"]) == "lab_game" else "workshop"))
 		"ammo":
 			var me := local_player()
 			var got := []

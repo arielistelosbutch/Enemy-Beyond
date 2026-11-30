@@ -86,6 +86,44 @@ static func _line(jit: float, lose: int, seed_n: int) -> Array:
 	var o := pb.out
 	return [_clicks(o), pb.starved, rx.lost, rx.late, rx.dropped, rx.target()]
 
+## A calm line, but the listener's game freezes for 120-200 ms every ~2.5 s.
+## Returns [starved, cushion].
+static func _hitchy(seed_n: int) -> Array:
+	seed(seed_n)
+	var R := DSP.RATE
+	var pb := FakePb.new()
+	pb.keep = true
+	var rx := DSP.Rx.new(pb, 8000)
+	var tx := DSP.new()
+	var chunk := int(R * 0.06)
+	var arrivals := []
+	for k in 200:
+		var smp := PackedFloat32Array()
+		smp.resize(chunk)
+		for i in chunk:
+			smp[i] = sin(TAU * 200.0 * (k * chunk + i) / R) * 0.2
+		arrivals.append([1000.0 + k * 60.0 + randf() * 15.0, tx.packet(smp)])
+	var now := 1000.0
+	var i := 0
+	var next_hitch := 2500.0
+	var first := -1
+	while now < 1000.0 + 200 * 60.0 + 600.0:
+		var step := 1000.0 / 60.0
+		if now > next_hitch:
+			step = randf_range(120.0, 200.0)
+			next_hitch = now + randf_range(2000.0, 3000.0)
+		now += step
+		pb.play(int(R * step / 1000.0))
+		while i < arrivals.size() and arrivals[i][0] <= now:
+			var pk: PackedByteArray = arrivals[i][1]
+			rx.push(pk[0], DSP.decode(pk.slice(1)), int(now))      # (handled in the frame after)
+			i += 1
+		rx.pump(step / 1000.0, int(now))
+		if first < 0 and now > 6000.0:
+			first = pb.starved
+	# [holes after the first few seconds (the first hitch cannot be foreseen), cushion, all holes]
+	return [pb.starved - first, rx.target(), pb.starved]
+
 static func _speech(n: int, t0: float) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	out.resize(n)
@@ -184,6 +222,17 @@ static func run() -> void:
 	var calm := _line(15.0, 0, 4)
 	print("[VOICEDSP] jitter line: clicks %d starved %d lost %d late %d dropped %d cushion %.0f ms" % [bad[0], bad[1], bad[2], bad[3], bad[4], bad[5] * 1000.0])
 	print("[VOICEDSP] calm line: clicks %d starved %d cushion %.0f ms" % [calm[0], calm[1], calm[5] * 1000.0])
+	# (2026-11-28) the LISTENER's game hitches (a 150-200 ms frame every few seconds: fires, aliens
+	# spawning): pump() runs once per frame, so a thin sound card buffer ran dry = an audible hole
+	DSP.Rx._old_buf = 1
+	DSP.Rx.worst = 0.0
+	var h_old := _hitchy(5)
+	DSP.Rx._old_buf = 0
+	DSP.Rx.worst = 0.0
+	var h_new := _hitchy(5)
+	print("[VOICEDSP] listener hitches: holes before %d now %d (after the first seconds; all %d / %d), cushion now %.0f ms, worst frame %.0f ms" % [h_old[0], h_new[0], h_old[2], h_new[2], h_new[1] * 1000.0, DSP.Rx.worst * 1000.0])
+	DSP.Rx.worst = 0.0
+	DSP.Rx._old_buf = -1
 	# cost: 3 s of 48 kHz stereo input
 	var raw := PackedVector2Array()
 	raw.resize(48000 * 3)
@@ -207,7 +256,8 @@ static func run() -> void:
 	var gain_ok: bool = gs[0] < -4.5 and gs[1] > 5.0 and gs[2] > 7.5 and gs[3] <= 0.9 and gs[4] > 25.0 and gs[5] > 18.0 and gs[6] > 9.0
 	var ok: bool = gain_ok and res[true][0] > res[false][0] + 10.0 and q[0] > 32.0 and q[1] < -40.0 and q[2] < 60.0 and res[true][1] >= 0.0 and res[true][1] < 0.12 \
 		and first_len >= int(R * 0.18) and tail >= int(R * 0.25) and rx.rescued == 12 and rx.late == 1 \
-		and bad[0] == 0 and bad[1] == 0 and calm[0] == 0 and calm[1] == 0 and calm[5] < 0.12 and ms < 40.0 and absi(got - R * 3) < 400
+		and bad[0] == 0 and bad[1] == 0 and calm[0] == 0 and calm[1] == 0 and calm[5] < 0.12 and ms < 40.0 and absi(got - R * 3) < 400 \
+		and h_new[0] == 0 and h_old[0] > 0
 	print("RESULT voicedsp %s" % ("ok" if ok else "CHYBA"))
 
 ## A vowel (150 Hz with harmonics, syllables) at amplitude a.

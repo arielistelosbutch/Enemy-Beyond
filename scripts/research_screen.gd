@@ -295,9 +295,36 @@ func _select(id: String) -> void:
 				Game.play_ui(self, "ui_deny", -6)
 				_lbl(detail, "Nedostatek kreditů nebo Moskovia.", RED, 8), 9)
 		b.disabled = busy
+	if st == "current":
+		_invest_row(id)
 	var ent := EncyData.for_research(id)
 	if st == "done" and ent != "":
 		_btn(detail, "Otevřít v encyklopedii", func(): _ency(ent), 8)
+
+## (Ari 2026-11-30) overtime out of one's own pay: half a day of work per click, Shift = 5.
+func _invest_row(id: String) -> void:
+	var price: int = Campaign.invest_price("research")
+	var left: int = Campaign.invest_left("research")
+	var mine := int(Game.merc.get("money", 0))
+	UiSkin.kv(detail, "Přesčasy ze žoldu", "%d kr / půl dne" % price if left > 0 else "už nejde", TEXT if left > 0 else UiSkin.DIM)
+	if left <= 0:
+		_lbl(detail, "Penězi jde zrychlit nejvýš polovina projektu.", UiSkin.DIM, 7).custom_minimum_size = Vector2(178, 0)
+		return
+	var b := _btn(detail, "Zaplatit přesčasy (+0,5 dne)", func():
+		var n := mini(5 if Input.is_key_pressed(KEY_SHIFT) else 1, left)
+		n = mini(n, int(Game.merc.get("money", 0)) / maxi(price, 1))
+		if n <= 0:
+			Game.play_ui(self, "ui_deny", -6)
+			return
+		Net.invest("research", n)
+		Game.play_ui(self, "ui_confirm", -6)
+		get_tree().create_timer(0.3).timeout.connect(func():
+			if is_instance_valid(self) and selected == id:
+				if on_changed.is_valid(): on_changed.call()
+				_select(id)), 8)
+	b.disabled = mine < price
+	_lbl(detail, "Můj žold: %d kr · zbývá koupit %s dne (Shift = 5×)" % [mine, ("%.1f" % (left * Campaign.INVEST_STEP)).replace(".", ",")],
+		UiSkin.DIM, 7).custom_minimum_size = Vector2(178, 0)
 
 func _ency(id: String) -> void:
 	var e := Encyclopedia.open(self, id)

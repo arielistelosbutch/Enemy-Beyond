@@ -374,6 +374,10 @@ func _summary(last: bool) -> void:
 		if not ed.is_empty():
 			_line("    události: " + _evtext(ed))
 		_line(_detail(0.0, false))
+		var lv := Net.get_node_or_null("LobbyVoice") if Net else null
+		if lv and lv.has_method("voice_report"):
+			for l in lv.voice_report():
+				_line(l)
 		_flush()
 	if not last:
 		_reset_sum()

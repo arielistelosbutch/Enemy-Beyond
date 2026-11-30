@@ -36,9 +36,10 @@ static func run(at: Node, p: Node) -> void:
 		return
 	var res := await check(at, p)
 	at.out("RESULT %s %s props %d rays %d leak %.1f %% stone_leak %.1f %% (worst: %s)" % [Game.autotest(), Game.cmd_arg("biome", "?"), res["props"], res["rays"], res["leak"], res["stone"], res["worst"]])
+	var tree := at.get_tree()   # (0.72.9) the client's mission may be gone when the host quits first
 	if Game.autotest() in ["leakhost", "leakclient"]:
-		await at.get_tree().create_timer(4.0).timeout     # (the other side finishes too)
-	at.get_tree().quit()
+		await tree.create_timer(4.0).timeout     # (the other side finishes too)
+	tree.quit()
 
 static func _soft(name: String) -> bool:
 	var l := name.to_lower()

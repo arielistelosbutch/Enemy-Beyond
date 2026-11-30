@@ -50,9 +50,11 @@ var _tell_on := false
 var _female := false
 var _here_t := 0.0
 ## (0.65, 26. 11. 2026) Ariho hlášky civilistů civ_<help|here|thanks|cry>_male / _female ("" když chybí).
+## (0.72.9) Každý civilista má jeden ze Game.CIV_VOICES hlasů (z čísla a semínka mise = všude stejný)
+## a hlášky v něm se střídají (Game.civ_line, nikdy stejná varianta dvakrát po sobě).
+var _voice := 0
 func _line(what: String) -> String:
-	var s := "civ_%s_%s" % [what, "female" if _female else "male"]
-	return s if ResourceLoader.exists("res://assets/sounds/%s.wav" % s) else ""
+	return Game.civ_line(what, _female, _voice)
 
 @rpc("authority", "call_local", "unreliable")
 func _say(what: String) -> void:
@@ -86,6 +88,7 @@ func setup(data: Dictionary) -> void:
 	civ_type = String(look["type"])
 	var female := bool(look["look"]["female"])
 	_female = female
+	_voice = (int(data["id"]) * 7 + Net.mission_seed % 991) % Game.CIV_VOICES
 	model_name = "civ_b" if female else "civ_a"
 	var m: Node3D = Game.model("merc")
 	m.scale = Vector3(-1, 1, 1)

@@ -1117,6 +1117,13 @@ func _launch() -> void:
 	if m["type"] == "mars" and not Campaign.built("psi_ochrana"):
 		_alert("Výsadek nepovolen\nVelitelství Projektu X nepustí Pelikán k Marsu bez lodní psionické ochrany posádky (CPS-01).")
 		return
+	# (2026-11-29) Mars: first the last fight in space (space_battle.gd), then the landing
+	if m["type"] == "mars" and Game.cmd_arg("nospace", "") != "1":
+		if Campaign.mars_retry_hours() > 0.0:
+			_alert("Pelikán je v opravě\nPo zásahu cestou k Marsu ho technici dávají dohromady. Hotovo za %d h." % ceili(Campaign.mars_retry_hours()))
+			return
+		_gate("Let k Marsu", func(): _begin_space(m))
+		return
 	# the base and Mars: nobody has to fly anywhere first
 	if m["type"] in ["base", "mars"]:
 		_gate("Mise: %s" % m.get("place", "?"), func(): _start_ground(m))
@@ -1299,13 +1306,18 @@ func _on_ambush(c: Dictionary) -> void:
 	speed = 0
 	var box := _overlay("TRANSPORT NAPADEN!", 340)
 	var esc := int(c.get("escort", 0))
-	_lbl(box, "Cestou k cíli se na %s vrhla malá UFO.\n%s" % [Campaign.CRAFT_NAMES[c["kind"]], ("Doprovod %d stíhaček se otáčí k obraně." % esc) if esc > 0 else "Bez doprovodu: pilot musí uniknout."], RED, 9)
+	# (2026-11-29) the mix of attackers is picked once, here (the host's), and flies into the fight
+	if not c.has("swarm"):
+		c["swarm"] = Campaign.escort_swarm(esc)
+	var who := Campaign.swarm_text(c["swarm"])
+	_lbl(box, "Cestou k cíli se na %s vrhla UFO: %s.\n%s" % [Campaign.CRAFT_NAMES[c["kind"]], who, ("Doprovod %d stíhaček se otáčí k obraně." % esc) if esc > 0 else "Bez doprovodu: pilot musí uniknout."], RED, 9)
 	_btn(box, "BRÁNIT TRANSPORT", func(): _gate("Obrana transportu", func(): _begin_escort(c), func(): _on_ambush(c)), 10)
 
 func _begin_escort(c: Dictionary) -> void:
 	_close_popup()
 	Campaign.save()
 	var ep := {"escort": true, "craft": int(c["id"]), "transport": c["kind"], "jet_armor": Campaign.built("pancir_letadel"), "escort_n": int(c.get("escort", 0)), "pilots": c.get("pilots", []), "driver": int(c.get("driver", 0)),
+		"swarm": c.get("swarm", Campaign.escort_swarm(int(c.get("escort", 0)))),
 		# (0.72.5) the guns fitted in the hangar fly along (before: factory cannon and missiles)
 		"gun": Campaign.jet_gun(), "heavy": Campaign.jet_heavy(), "hawks": Campaign.hawks(), "plasma_mags": Campaign.plasma_mags(), "plasma_pool": Campaign.plasma_pool(), "gun_alt": Campaign.jet_fallback(false), "heavy_alt": Campaign.jet_fallback(true)}
 	ep["night"] = Campaign.is_night(float(c.get("lon", Campaign.BASE_LON)), float(c.get("lat", Campaign.BASE_LAT)))      # day or night where they meet
@@ -1314,6 +1326,34 @@ func _begin_escort(c: Dictionary) -> void:
 	else:
 		Net.mission_params = ep
 		Game.load_scene("res://scenes/Escort.tscn")
+
+## (2026-11-29) Up into space with the Pelikán: the Sokols that are ready fly along (players first,
+## the rest as wingmen), the Pelikán flies itself and its turret shoots by itself. Alone without
+## a ready Sokol you fly the Pelikán. After the fight the host takes everybody down to Mars.
+func begin_space(m: Dictionary) -> void:
+	_begin_space(m)
+
+func _begin_space(m: Dictionary) -> void:
+	var sick := Net.sick_in_team()
+	if not sick.is_empty() and not m.is_empty():
+		_alert("Na marodce: %s.\nZraněný voják nemůže na misi, dokud neuplyne doba léčení." % ", ".join(sick))
+		return
+	_close_popup()
+	Campaign.save()
+	var jets := Campaign.jets_ready()
+	var pilots := []
+	if Net.is_online():
+		for id in Net.roster:
+			if pilots.size() < jets:
+				pilots.append(id)
+	var ep := {"escort": true, "space": true, "scene": "res://scenes/SpaceBattle.tscn", "craft": -1, "transport": "pelikan", "mars_id": int(m.get("id", -1)),
+		"jet_armor": Campaign.built("pancir_letadel"), "escort_n": mini(jets, maxi(pilots.size(), 1) + 2), "pilots": pilots, "driver": 0,
+		"gun": Campaign.jet_gun(), "heavy": Campaign.jet_heavy(), "hawks": Campaign.hawks(), "plasma_mags": Campaign.plasma_mags(), "plasma_pool": Campaign.plasma_pool(), "gun_alt": Campaign.jet_fallback(false), "heavy_alt": Campaign.jet_fallback(true), "night": true}
+	if Net.is_online():
+		Net.start_escort(ep)
+	else:
+		Net.mission_params = ep
+		Game.load_scene(ep["scene"])
 
 ## (0.7x, Ari 2026-11-15) The end of the campaign: a screen with the war in numbers. Lost: the host /
 ## solo player's save is deleted right here (Campaign.close_campaign - hardcore, no way back) and the
@@ -1587,27 +1627,25 @@ func _show_hangar() -> void:
 	if coming > 0:
 		_lbl(box, "Na cestě nebo v dílně: %d" % coming, ACCENT, 8)
 	var price := Campaign.jet_price()
-	_lbl(box, "Nový Sokol stojí %d kr a v hangáru je druhý den. Tvoje peníze: %d kr." % [price, Net.my_money()], FRAME, 8).custom_minimum_size = Vector2(340, 0)
+	_lbl(box, "Nový Sokol stojí %d kr, ať platíš ze svého nebo z rozpočtu, a v hangáru je druhý den." % price, FRAME, 8).custom_minimum_size = Vector2(340, 0)
+	_lbl(box, "Tvoje peníze: %d kr  ·  Rozpočet základny: %d kr" % [Net.my_money(), int(Campaign.data["credits"])], UiSkin.DIM, 8)
 	if not Campaign.jet_room():
 		_lbl(box, "Hangár je plný.", ACCENT, 8)
 	else:
-		var mine := _btn(box, "Koupit Sokol ze svých peněz - %d kr" % price, func():
-			if Net.my_money() < price:
-				_alert("Nelze koupit\nNemáš dost vlastních peněz.")
-				return
-			Net.buy_jet_mine()
-			Game.play_ui(self, "money", -10)
-			await get_tree().create_timer(0.5).timeout
-			_show_hangar(), 9)
-		mine.disabled = Net.my_money() < price
-		if not Campaign.viewer:
-			var bb := _btn(box, "Koupit Sokol z rozpočtu základny (%d kr)" % int(Campaign.data["credits"]), func():
-				if Campaign.buy_jet():
-					Game.play_ui(self, "money", -10)
-					Net.broadcast_team()
-					_show_hangar()
-				else: _alert("Nelze koupit\nV rozpočtu základny není dost kreditů."), 9)
-			bb.disabled = int(Campaign.data["credits"]) < price
+		for purse in (["mine"] if Campaign.viewer else ["mine", "base"]):
+			var why := Campaign.jet_why(Net.my_money() if purse == "mine" else int(Campaign.data["credits"]))
+			var b := _btn(box, "Koupit Sokol %s - %d kr%s" % ["ze svých peněz" if purse == "mine" else "z rozpočtu základny", price, ("  (" + why + ")") if why != "" else ""], func():
+				if purse == "mine":
+					if Campaign.jet_why(Net.my_money()) != "":
+						return
+					Net.buy_jet_mine()
+				elif not Net.buy_jet_base():
+					return
+				Game.play_ui(self, "money", -10)
+				if purse == "mine":
+					await get_tree().create_timer(0.5).timeout
+				_show_hangar(), 9)
+			b.disabled = why != ""
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	if not Campaign.viewer:
@@ -1687,7 +1725,7 @@ func _update_work() -> void:
 	var rw: Dictionary = _work_rows["research"]
 	if String(r["current"]) != "":
 		var need := Campaign.research_days(r["current"])
-		var pace := (1.0 + 0.5 * (Campaign.count("laborator") - 1)) * Campaign.bloc_k("research")
+		var pace := (1.0 + 0.5 * (Campaign.count("laborator") - 1)) * Campaign.bloc_k("research") * Campaign.crew_k()
 		var share := clampf(float(r["progress"]) / need, 0.0, 1.0)
 		rw["what"].text = "%s  %d %%" % [Campaign.RESEARCH[r["current"]]["name"], int(share * 100)]
 		rw["left"].text = _left_text((need - float(r["progress"])) / pace * 24.0 if pace > 0.0 else -1.0)
@@ -1873,7 +1911,7 @@ var _cart := {"base": {}, "me": {}}
 var _cart_cat := "all"
 var _cart_box: VBoxContainer
 var _arm_list: VBoxContainer
-var _arm_scroll := 0
+var _scrolls := {}      # screen -> where its list was scrolled (kept when the screen is rebuilt after a click)
 var _arm_rows := {}      # item -> [button, base text] (the goods list marks what is in the basket)
 
 const ARM_CATS := [["all", "Vše"], ["ammo", "Munice"], ["weapon", "Zbraně"], ["grenade", "Granáty"], ["gear", "Výstroj"]]
@@ -1967,7 +2005,7 @@ func _show_armory() -> void:
 	cols.add_child(left)
 	_tabs(left, ARM_CATS, _cart_cat, func(k):
 		_cart_cat = k
-		_arm_scroll = 0
+		_scrolls["armory"] = 0
 		_show_armory())
 	_thead(left, [["Zboží", 0], ["Cena", 34], ["Sklad", 34], ["Moje", 26], ["", 98]])
 	var sc := ScrollContainer.new()
@@ -1978,7 +2016,6 @@ func _show_armory() -> void:
 	_arm_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_arm_list.add_theme_constant_override("separation", 0)
 	sc.add_child(_arm_list)
-	sc.get_v_scroll_bar().value_changed.connect(func(v): _arm_scroll = int(v))
 	var locker: Dictionary = Game.merc.get("locker", {})
 	var shown := 0
 	_arm_rows = {}
@@ -2002,8 +2039,8 @@ func _show_armory() -> void:
 		acts.custom_minimum_size = Vector2(98, 0)
 		acts.alignment = BoxContainer.ALIGNMENT_END
 		row.add_child(acts)
-		UiSkin.chip(acts, "+ Sklad", "own", func(): _cart_add("base", key, 5 if Input.is_key_pressed(KEY_SHIFT) else 1))
-		UiSkin.chip(acts, "+ Sobě", "own", func(): _cart_add("me", key, 5 if Input.is_key_pressed(KEY_SHIFT) else 1))
+		UiSkin.chip(acts, "+ Sklad", "own", func(): _cart_add("base", key, _shift_n()))
+		UiSkin.chip(acts, "+ Sobě", "own", func(): _cart_add("me", key, _shift_n()))
 		_arm_rows[key] = [nl, base_t, row.get_parent(), "sklad %d, moje %d" % [arm_n, int(locker.get(id, 0))]]
 	if shown == 0:
 		_lbl(_arm_list, "V této skupině teď nic neprodávají.", UiSkin.DIM, 8)
@@ -2020,17 +2057,36 @@ func _show_armory() -> void:
 	_cart_box.custom_minimum_size = Vector2(196, 0)
 	cols.add_child(_cart_box)
 	_cart_draw()
-	# keep the list where it was (rebuilt after a tab change or a purchase)
-	var want := _arm_scroll
-	await get_tree().process_frame
-	if is_instance_valid(sc):
-		sc.scroll_vertical = want
+	_scroll_keep(sc, "armory")     # (rebuilt after a purchase: the list stays where it was)
 
 ## What one goods row says (for the tests): the name and the numbers.
 func _arm_row_text(id: String) -> String:
 	if not _arm_rows.has(id) or not is_instance_valid(_arm_rows[id][0]):
 		return ""
 	return String(_arm_rows[id][0].text) + " " + String(_arm_rows[id][3])
+
+## (Ari 2026-11-29) Shift + click = 5 pieces (buy, sell, make).
+const SHIFT_N := 5
+func _shift_n() -> int:
+	return SHIFT_N if Input.is_key_pressed(KEY_SHIFT) else 1
+
+## (Ari 2026-11-29) every click rebuilds the screen and its list jumped back to the top: put it back
+## where it was. The new list is laid out a frame or two later, so wait until it is long enough, and
+## only then start remembering (the layout itself moves the bar to 0 first).
+func _scroll_keep(sc: ScrollContainer, key: String) -> void:
+	var want := int(_scrolls.get(key, 0))
+	var bar := sc.get_v_scroll_bar()
+	for i in 8:
+		if want <= 0:
+			break
+		await get_tree().process_frame
+		if not is_instance_valid(sc):
+			return
+		if bar.max_value - bar.page >= want:
+			break
+	sc.scroll_vertical = want
+	_scrolls[key] = sc.scroll_vertical
+	bar.value_changed.connect(func(v): _scrolls[key] = int(v))
 
 ## Only the basket panel is redrawn on +/-, so the goods list keeps its scroll.
 func _cart_draw() -> void:
@@ -2075,7 +2131,7 @@ func _cart_draw() -> void:
 			pl.add_theme_font_size_override("font_size", 7)
 			for e in [["-", -1], ["+", 1]]:
 				var d: int = e[1]
-				UiSkin.chip(row, e[0], "buy", func(): _cart_add(sk, key, d * (5 if Input.is_key_pressed(KEY_SHIFT) else 1)))
+				UiSkin.chip(row, e[0], "buy", func(): _cart_add(sk, key, d * _shift_n()))
 			UiSkin.chip(row, "x", "buy", func(): _cart_add(sk, key, -999))
 	# totals against the money
 	var sb := _cart_sum("base")
@@ -2151,7 +2207,7 @@ func _show_workshop() -> void:
 	# 0.72 (návrh A): what can be made as a table, the queue on the right
 	var lines := Campaign.workshop_lines()
 	var body := _full(["Základna", "Dílna"], "Dílny %d · tempo %d %% · kredity %d · slitiny %d · moskovium %d g" % [lines, int(round(Campaign.workshop_rate() * 100.0)), int(Campaign.data["credits"]), Campaign.alloys(), Campaign.moskovium()],
-		[["LTM", "zařadit do výroby"], ["×", "zrušit zakázku"], ["", "Zbrojnice · Prodej"], ["Esc", "na glóbus"]])
+		[["LTM", "zařadit do výroby"], ["Shift", "+klik 5 kusů"], ["×", "zrušit zakázku"], ["", "Zbrojnice · Prodej"], ["Esc", "na glóbus"]])
 	_live_mark("workshop")
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 14)
@@ -2195,7 +2251,12 @@ func _show_workshop() -> void:
 		_tcell(row, _span(Campaign.make_days(id) / maxf(Campaign.workshop_rate(), 1.0)), 44, UiSkin.DIM)
 		_tcell(row, str(int(Campaign.data["armory"].get(id, 0))), 30)
 		var mb := UiSkin.chip(row, "Vyrobit", "own", func():
-			if Campaign.make(key):
+			var made := 0
+			for i in _shift_n():
+				if not Campaign.make(key):
+					break
+				made += 1
+			if made > 0:
 				Game.play_ui(self, "money", -10)
 				_show_workshop()
 			else: _alert("Nelze vyrobit\nChybí kredity, slitiny nebo Moskovium 115."))
@@ -2251,6 +2312,7 @@ func _show_workshop() -> void:
 	q.sort_custom(func(x, y): return x[0] < y[0])
 	if q.is_empty():
 		_lbl(right, "Dílna stojí - nic se nevyrábí.", UiSkin.DIM, 8).custom_minimum_size = Vector2(170, 0)
+	_scroll_keep(sc, "workshop")
 	for qi in mini(q.size(), 8):
 		var e: Array = q[qi]
 		var hb := _trow(right, qi == 0)        # (the first one is being made right now)
@@ -2264,7 +2326,12 @@ func _show_workshop() -> void:
 		var od: Dictionary = e[2]
 		if Campaign.order_n(od) > 1:
 			var b1 := UiSkin.chip(hb, "-1", "own", func():
-				if Campaign.cancel_order(od, false):
+				var gone := false
+				for i in _shift_n():
+					if Campaign.order_n(od) <= 1 or not Campaign.cancel_order(od, false):
+						break
+					gone = true
+				if gone:
 					Game.play_ui(self, "money", -10)
 					_show_workshop())
 			b1.tooltip_text = "Zrušit jeden kus (vrátí se, co stál)."
@@ -2277,6 +2344,22 @@ func _show_workshop() -> void:
 		bx.disabled = Campaign.viewer
 	if q.size() > 8:
 		_lbl(right, "a dalších %d" % (q.size() - 8), UiSkin.DIM, 7)
+	# (Ari 2026-11-30) overtime for the piece being made, out of one's own pay (Shift = 5)
+	if not q.is_empty():
+		var ip: int = Campaign.invest_price("workshop")
+		var il: int = Campaign.invest_left("workshop")
+		var ib := _btn(right, ("Přesčasy +0,5 dne · %d kr" % ip) if il > 0 else "Přesčasy už nejdou", func():
+			var k := mini(mini(_shift_n(), Campaign.invest_left("workshop")), int(Game.merc.get("money", 0)) / maxi(ip, 1))
+			if k <= 0:
+				Game.play_ui(self, "ui_deny", -6)
+				return
+			Net.invest("workshop", k)
+			Game.play_ui(self, "money", -10)
+			get_tree().create_timer(0.3).timeout.connect(func():
+				if is_instance_valid(self): _show_workshop()), 7)
+		ib.disabled = il <= 0 or int(Game.merc.get("money", 0)) < ip
+		ib.tooltip_text = "Zaplatíš ze svých peněz práci navíc na kusu, který se právě vyrábí. Nejvýš polovinu kusu."
+		_lbl(right, "Můj žold: %d kr" % int(Game.merc.get("money", 0)), UiSkin.DIM, 7)
 
 ## "5 h" / "2,5 dne"
 func _span(d: float) -> String:
@@ -2286,7 +2369,7 @@ func _span(d: float) -> String:
 ## The black market: spare gear from the armory (40 % of the price) and alien loot.
 func _show_sell() -> void:
 	# 0.72 (návrh A): the same table as the armory
-	var body := _full(["Základna", "Prodej"], "Rozpočet %d kr" % int(Campaign.data["credits"]), [["LTM", "prodat"], ["", "co se prodá, je pryč"], ["Esc", "na glóbus"]])
+	var body := _full(["Základna", "Prodej"], "Rozpočet %d kr" % int(Campaign.data["credits"]), [["LTM", "prodat"], ["Shift", "+klik 5 kusů"], ["", "co se prodá, je pryč"], ["Esc", "na glóbus"]])
 	_live_mark("sell")
 	_lbl(body, "Výbava ze skladu za 40 % ceny, mimozemská kořist na černém trhu.", UiSkin.DIM, 8)
 	_thead(body, [["Věc", 0], ["Kusů", 34], ["Dostaneš", 52], ["", 48]])
@@ -2307,8 +2390,7 @@ func _show_sell() -> void:
 		_tname(row, key, String(Game.ITEMS[id]["short"]))
 		_tcell(row, str(int(Campaign.data["armory"][id])), 34)
 		_tcell(row, "%d kr" % Campaign.sell_price(id), 52, UiSkin.DIM)
-		var b := UiSkin.chip(row, "Prodat", "own", func():
-			if Campaign.sell(key): Game.play_ui(self, "money", -10); _show_sell())
+		var b := UiSkin.chip(row, "Prodat", "own", func(): _sell_n(func(): return Campaign.sell(key)))
 		b.custom_minimum_size = Vector2(48, 0)
 		b.disabled = Campaign.viewer
 		n += 1
@@ -2321,13 +2403,13 @@ func _show_sell() -> void:
 		_tcell(row2, Campaign.loot_name(k).replace("tělo: ", ""), 0)
 		_tcell(row2, str(int(found[k])), 34)
 		_tcell(row2, "%d kr" % Campaign.loot_sell_price(k), 52, UiSkin.DIM)
-		var b2 := UiSkin.chip(row2, "Prodat", "own", func():
-			if Campaign.sell_loot(key2): Game.play_ui(self, "money", -10); _show_sell())
+		var b2 := UiSkin.chip(row2, "Prodat", "own", func(): _sell_n(func(): return Campaign.sell_loot(key2)))
 		b2.custom_minimum_size = Vector2(48, 0)
 		b2.disabled = Campaign.viewer
 		n += 1
 	if n == 0:
 		_lbl(list, "Není co prodat.", UiSkin.DIM, 8)
+	_scroll_keep(sc, "sell")
 	var foot := HBoxContainer.new()
 	foot.add_theme_constant_override("separation", 6)
 	body.add_child(foot)
@@ -2335,6 +2417,18 @@ func _show_sell() -> void:
 	_btn(foot, "Dílna - výroba", _show_workshop, 8)
 	var gb := _btn(foot, "Zpět", _close_popup, 8)
 	UiSkin.ghost(gb)
+
+## One click sells one piece, Shift + click five (fewer when there are fewer).
+func _sell_n(one: Callable) -> int:
+	var sold := 0
+	for i in _shift_n():
+		if not one.call():
+			break
+		sold += 1
+	if sold > 0:
+		Game.play_ui(self, "money", -10)
+		_show_sell()
+	return sold
 
 ## 0.57: the base screen of its own - the plan from above, the rooms, building, the hangar.
 func _show_base(select := -1) -> void:
@@ -2351,6 +2445,13 @@ func _free_cell() -> int:
 		if String(Campaign.data["base"][i]["type"]) == "" and Campaign.can_build_at(i):
 			return i
 	return 2
+
+## (tests) the screen's list, and its buttons with this text (in order).
+func _test_scroll() -> ScrollContainer:
+	return popup.find_children("*", "ScrollContainer", true, false)[0]
+
+func _test_buttons(text: String) -> Array:
+	return _test_scroll().find_children("*", "Button", true, false).filter(func(b): return b.text == text)
 
 func _ui_check(tag: String) -> void:
 	await get_tree().process_frame
@@ -2475,6 +2576,69 @@ func _autotest() -> void:
 		_show_armory()
 		await _ui_check("cart_alert")
 		print("RESULT carttest paid %s kept %s" % [r1, r2])
+		get_tree().quit()
+		return
+	if Game.autotest() == "shoptest":
+		# (Ari 2026-11-29) Shift + click = 5 pieces, and the list stays where it was scrolled
+		await get_tree().create_timer(0.5).timeout
+		Campaign.data["credits"] = 100000
+		var ids := []
+		for id in Campaign.SHOP:
+			if Game.ITEMS.has(id) and Campaign.sell_price(id) > 0:
+				ids.append(String(id))
+		for id in ids:
+			Campaign.data["armory"][id] = 12
+		var shift := InputEventKey.new()
+		shift.keycode = KEY_SHIFT
+		shift.physical_keycode = KEY_SHIFT
+		# -- the sell screen: scroll down, sell the last row with Shift
+		_show_sell()
+		var sc := _test_scroll()
+		await get_tree().create_timer(0.3).timeout
+		sc.scroll_vertical = 100000
+		await get_tree().process_frame
+		var at := sc.scroll_vertical
+		var chips := _test_buttons("Prodat")
+		var last: Button = chips[chips.size() - 1]
+		var last_id := ""
+		for id in Campaign.data["armory"]:
+			if int(Campaign.data["armory"][id]) > 0 and Game.ITEMS.has(id):
+				last_id = String(id)        # (rows follow the armory order)
+		shift.pressed = true
+		Input.parse_input_event(shift)
+		Input.flush_buffered_events()
+		last.pressed.emit()
+		shift.pressed = false
+		Input.parse_input_event(shift)
+		await get_tree().create_timer(0.3).timeout
+		var sold := 12 - int(Campaign.data["armory"].get(last_id, 0))
+		var sell_kept := _test_scroll().scroll_vertical
+		# one click without Shift = one piece, still in place
+		_test_buttons("Prodat")[0].pressed.emit()
+		await get_tree().create_timer(0.3).timeout
+		var one_kept := _test_scroll().scroll_vertical
+		# -- the armory: scroll down, Shift + "+ Sklad" adds 5, a purchase rebuilds and keeps the place
+		_cart = {"base": {}, "me": {}}
+		_show_armory()
+		await get_tree().create_timer(0.3).timeout
+		var asc := _test_scroll()
+		asc.scroll_vertical = 100000
+		await get_tree().process_frame
+		var a_at := asc.scroll_vertical
+		var adds := _test_buttons("+ Sklad")
+		shift.pressed = true
+		Input.parse_input_event(shift)
+		Input.flush_buffered_events()
+		adds[adds.size() - 1].pressed.emit()
+		shift.pressed = false
+		Input.parse_input_event(shift)
+		var in_cart := _cart_count()
+		await _cart_buy()
+		await get_tree().create_timer(0.3).timeout
+		var a_kept := _test_scroll().scroll_vertical
+		_close_popup()
+		print("RESULT shoptest sold %d sell_scroll %s one %s cart %d armory_scroll %s (at %d/%d, %d/%d)" % [sold,
+			at > 0 and sell_kept == at, one_kept == at, in_cart, a_at > 0 and a_kept == a_at, at, sell_kept, a_at, a_kept])
 		get_tree().quit()
 		return
 	if Game.autotest() == "stockhost":

@@ -149,6 +149,8 @@ func _mission_add(id: int, entry: Dictionary) -> void:
 	mission_roster[id] = entry
 
 func is_online() -> bool:
+	if multiplayer == null:   # (0.72.9) the tree is already going away (perf log summary at exit)
+		return false
 	return not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer)
 
 func play_solo() -> void:
@@ -370,7 +372,8 @@ func start_escort(params: Dictionary) -> void:
 func _start_escort(params: Dictionary) -> void:
 	_ready_reset()
 	mission_params = params
-	Game.load_scene("res://scenes/Escort.tscn")
+	# (2026-11-29) the space battle before Mars is an escort in its own scene
+	Game.load_scene(String(params.get("scene", "res://scenes/Escort.tscn")))
 
 ## Down into the base alone (own copy, offline branch) while the others stay on the globe.
 ## (0.7x, Ari: "z glóbu, aby kluci mohli ven i dovnitř, mezitím co budou čekat") the host too: the
@@ -454,6 +457,73 @@ func _req_donate(amount: int) -> void:
 	Campaign.changed.emit()
 	_note.rpc("%s přispěl do rozpočtu základny %d kr." % [roster.get(from, {}).get("name", "?"), amount])
 	broadcast_team()
+
+## (Ari 2026-11-30) Overtime for the laboratory / workshop out of one's own pay (Campaign.invest):
+## anyone, the host included; the host checks the purse, takes the money and runs the work.
+func invest(kind: String, steps := 1) -> void:
+	_req_invest.rpc_id(1, kind, steps)
+
+@rpc("any_peer", "call_local", "reliable")
+func _req_invest(kind: String, steps: int) -> void:
+	if not multiplayer.is_server() or not Campaign.active or not kind in ["research", "workshop"]:
+		return
+	var from := multiplayer.get_remote_sender_id()
+	if from == 0:
+		from = 1
+	wallets[1] = _host_purse()
+	var price: int = Campaign.invest_price(kind)
+	steps = mini(clampi(steps, 1, 20), Campaign.invest_left(kind))
+	if price > 0:
+		steps = mini(steps, int(wallets.get(from, 0)) / price)
+	if steps <= 0:
+		return
+	_add_money(from, -price * steps)
+	var who := String(roster.get(from, {}).get("name", Game.merc.get("name", "?")))
+	var txt := Campaign.invest(kind, steps, who)
+	if txt == "":
+		_add_money(from, price * steps)
+		return
+	if is_online():
+		_note.rpc(txt)
+		broadcast_team()
+
+## (Ari 2026-11-30) A round of the lab / workshop minigame (scripts/minigame.gd): the host gives the
+## work (Campaign.mini_work, with the player's own talents and daily allowance) and answers the player.
+signal mini_result(kind: String, days: float, text: String)
+
+func mini_work(kind: String, quality: float) -> void:
+	if not is_online() or multiplayer.is_server():
+		_req_mini(kind, quality)
+	else:
+		_req_mini.rpc_id(1, kind, quality)
+
+@rpc("any_peer", "call_local", "reliable")
+func _req_mini(kind: String, quality: float) -> void:
+	if is_online() and not multiplayer.is_server():
+		return
+	var from := multiplayer.get_remote_sender_id() if is_online() else 1
+	if from == 0:
+		from = 1
+	var m: Dictionary = Game.merc if from == 1 else roster.get(from, {}).get("merc", {})
+	var out := {"days": 0.0, "txt": "", "find": ""}
+	if Campaign.active and not m.is_empty():
+		out = Campaign.mini_work(kind, quality, m)
+	var txt := String(out["txt"])
+	if txt == "":
+		txt = "Dnes už jsi pomohl dost." if Campaign.active and Campaign.overtime_room(kind) > 0.005 \
+			else "Teď tu není na čem pracovat (nebo už je polovina projektu hotová navíc)."
+	elif String(out["find"]) != "":
+		txt += "  " + String(out["find"])
+	if from == 1:
+		mini_result.emit(kind, float(out["days"]), txt)
+	else:
+		_mini_res.rpc_id(from, kind, float(out["days"]), txt)
+	if is_online() and float(out["days"]) > 0.0:
+		broadcast_team()
+
+@rpc("authority", "call_remote", "reliable")
+func _mini_res(kind: String, days: float, text: String) -> void:
+	mini_result.emit(kind, days, text)
 
 ## Host: refresh everybody's view of the purses (and of the base, if a campaign runs).
 func broadcast_team() -> void:
@@ -721,6 +791,17 @@ func _req_jet() -> void:
 	if is_online():
 		_note.rpc("%s koupil ze svých peněz stíhačku Sokol (v hangáru zítra)." % who)
 		broadcast_team()
+
+## (Ari 2026-11-29) The base budget buys a Sokol the same way (host / solo only) - the team hears it too.
+func buy_jet_base() -> bool:
+	if is_online() and not multiplayer.is_server():
+		return false
+	if not Campaign.buy_jet():
+		return false
+	if is_online():
+		_note.rpc("%s koupil z rozpočtu základny stíhačku Sokol (v hangáru zítra)." % Game.merc.get("name", "?"))
+		broadcast_team()
+	return true
 
 signal note(text: String)
 @rpc("authority", "call_local", "reliable")

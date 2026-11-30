@@ -821,10 +821,23 @@ func _hangar() -> void:
 			coming.append("%s %d×" % [k[1], Campaign.crafts_coming(k[0])])
 	if not coming.is_empty():
 		_lbl(side, "Na cestě / v dílně: " + ", ".join(coming), ACCENT, 8)
-	if not Campaign.viewer and Campaign.jets() + Campaign.hulls_coming() < Campaign.MAX_JETS:
-		_btn(side, "Koupit Sokol - %d kr (zítra)" % Campaign.jet_price(), func():
-			if Campaign.buy_jet(): refresh()
-		).disabled = int(Campaign.data["credits"]) < Campaign.jet_price()
+	# (Ari 2026-11-29) the same two ways as the hangar on the globe: own money (co-op friends too)
+	# and the base budget - one price, one rule (Campaign.jet_why), one log line each
+	if Campaign.jet_room():
+		_lbl(side, "Nový Sokol %d kr, v hangáru zítra. Tvoje peníze: %d kr." % [Campaign.jet_price(), Net.my_money()], DIM, 8)
+		for purse in (["mine"] if Campaign.viewer else ["mine", "base"]):
+			var why := Campaign.jet_why(Net.my_money() if purse == "mine" else int(Campaign.data["credits"]))
+			_btn(side, "Sokol %s - %d kr" % ["ze svých peněz" if purse == "mine" else "z rozpočtu", Campaign.jet_price()], func():
+				if purse == "mine":
+					if Campaign.jet_why(Net.my_money()) != "":
+						return
+					Net.buy_jet_mine()
+					await get_tree().create_timer(0.5).timeout
+					if is_inside_tree(): refresh()
+				elif Net.buy_jet_base(): refresh()
+			).disabled = why != ""
+	else:
+		_lbl(side, "Hangár je plný (%d z %d)." % [Campaign.jets() + Campaign.hulls_coming(), Campaign.MAX_JETS], DIM, 8)
 	if not Campaign.viewer and Campaign.can_buy_hawk():
 		var hm: Dictionary = Campaign.CRAFT_MAKE["jestrab"]
 		_btn(side, ("Dílna: Jestřáb - %d kr, %d sl., %d g" if Campaign.hawk_new() else "Dílna: Sokol na Jestřába - %d kr, %d sl., %d g") % [Campaign.hawk_price(), int(hm["al"]), int(hm["mk"])], func():

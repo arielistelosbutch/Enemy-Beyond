@@ -16,6 +16,22 @@ Velká aktualizace, na kterou jsem šetřil:
 - Ekonomika: všechno dražší, nákupy se doručují, kořist se dá prodat, nepovedená mise = ztracená výbava, výzkum skrytý za ???.
 - Nové modely zbraní a lodí vetřelců, na mapách vraky, krátery, trosky a fialový porost kolem UFO. Transportér už nestojí na kraji mapy a nic se nespawnuje v sobě.
 
+## Novinky 0.72.9
+- Střed hry je klidnější: nové druhy vetřelců přichází postupně podle dní (Levité kolem 18. dne, Ještěřani 42., Bijci 68., Myslodějové 92.) a čerstvý druh se zpočátku objevuje častěji.
+- Výzkum a výrobu v dílně jde urychlit přesčasy, které zaplatím ze svého žoldu.
+- Kdo čeká na základně, může pomáhat: v laboratoři minihra Analýza vzorku, v dílně Kalibrace. Práce zrychlí výzkum a výrobu (s denním stropem na hráče).
+- Nová pátá větev talentů Podpora: Laborant, Mechanik, Pracant, Vedoucí směny a Vynálezce.
+- Vyzvednout padlé se nabídne po každé nepovedené misi, kde někdo padl, ne jen když padne celý tým.
+- Před odletem na Mars přichází vesmírná bitva: stíhačky kryjí Pelikána s automatickou věží na hřbetě. Když Pelikán neubráníme, vrací se na 24 h do opravy.
+- Mozek na Marsu sídlí hlouběji v podzemí, je slabší, stráže volá méně často a ty přicházejí portály ve stěně jeskyně.
+- Díly na zbraních přidávají svou váhu a Úpravy zbraní ukazují, co každý díl opravdu mění (zeleně lepší, červeně horší). Přetížení je teď znát.
+- Stíhačku Sokol jde koupit ze svých peněz i z rozpočtu základny v Hangáru na glóbu i na základně, se stejnou cenou.
+- Obchod: Shift + klik prodá, koupí nebo vyrobí 5 kusů a seznam už po kliknutí neskáče nahoru.
+- V co-op lobby je tlačítko PŘIPRAVEN a hostitel může počkat na tým.
+- Při přepadení transportu útočí i nájezdníci a Sklízeč, ne jen malí průzkumníci.
+- Hlas v co-opu si drží větší rezervu, když se hra posluchači zasekne, takže méně seká. Do záznamu výkonu se píše i stav hlasu.
+- Vojáci mají na výběr ze 4 mužských a 4 ženských hlasů (volí se při tvorbě vojáka) a civilisté mluví také různými hlasy.
+
 ## Novinky 0.72.8
 - Plazmové dělo na stíhačce už letí s plazmou, když jsou ve zbrojnici zásobníky PL-MAG-01. Bez nich poletí nejlepší jiná zbraň a pilot se to dozví. Spotřeba se počítá po ranách (načatý zásobník zůstává) a v co-opu se zásoba dělí mezi piloty.
 - Souboje ve vzduchu jsou těžší: větší UFO mají silnější trup, každá věž střílí sama a velké lodě se natáčí bokem. V co-opu mají UFO víc trupu podle počtu pilotů.

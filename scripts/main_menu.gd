@@ -38,6 +38,7 @@ func _ready() -> void:
 	_build_logo()
 	Net.roster_changed.connect(_refresh_lobby)
 	Net.wallets_changed.connect(_refresh_lobby)
+	Net.ready_changed.connect(_refresh_lobby)
 	Net.stock_changed.connect(_stock_redraw)
 	Net.note.connect(_on_note)
 	Net.connection_failed.connect(func(r): _show_main(r))
@@ -841,7 +842,7 @@ func _show_talents() -> void:
 	_scr_keys.add_child(_talent_info)
 	_scr_keys.move_child(_talent_info, 0)
 	var grid := HBoxContainer.new()
-	grid.add_theme_constant_override("separation", 10)
+	grid.add_theme_constant_override("separation", 10 if Game.TALENT_TREE.size() <= 4 else 6)
 	body.add_child(grid)
 	for b in Game.TALENT_TREE.size():
 		var bi: int = b
@@ -991,7 +992,9 @@ func _show_mods() -> void:
 	stats.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(stats)
 	for kv in _mods_stats_kv(wsel):
-		_kv(stats, kv[0], kv[1])
+		_kv(stats, kv[0], kv[1], kv[2])
+	if Game.mod_rows(wsel).size() <= 1:
+		_kv(stats, "Díly", "nic nemění (holá zbraň)", UiSkin.DIM)
 	# the slots, one table row each: nothing / the parts (gold = mounted, white = in the box, dim = buy)
 	var th := HBoxContainer.new()
 	right.add_child(th)
@@ -1059,7 +1062,7 @@ func _show_mods() -> void:
 			if not on and not own:
 				bb.disabled = Game.purse() < price
 			var how := "Klikni a sundáš." if on and not Game.MODS[mid].get("stock", false) else ("Nasazeno." if on else ("Máš v bedně: klikni a namontuješ (zdarma)." if own else "Koupit za %d kr a hned namontovat." % price))
-			bb.mouse_entered.connect(func(): _mods_hint("%s - %s %s  %s" % [Game.MODS[mid]["name"], Game.MODS[mid]["desc"], _part_effects(mid), how]))
+			bb.mouse_entered.connect(func(): _mods_hint("%s - %s %s  %s" % [Game.MODS[mid]["name"], Game.MODS[mid]["desc"], _part_effects(wsel, mid), how]))
 	var info := Label.new()
 	info.text = "Úpravy patří tvému vojákovi a fungují, kdykoli tu zbraň drží."
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD
@@ -1131,57 +1134,32 @@ func _mods_hint(t: String) -> void:
 	if _mods_info and is_instance_valid(_mods_info):
 		_mods_info.text = t
 
-## What a part costs besides money, in words ("+0,5 kg, do oka o 25 % pomaleji").
-func _part_effects(mid: String) -> String:
-	var d: Dictionary = Game.MODS[mid]
+## What a part does on this gun, in words (Game.part_rows: the same numbers the game uses).
+## (2026-11-29: listed only weight, do oka, přebíjení, tasení, klepání - a grip, a bipod or a lens looked like nothing)
+func _part_effects(wid: String, mid: String) -> String:
 	var out := []
-	var w := float(d.get("w", 0.0))
-	if absf(w) > 0.001:
-		out.append(("+" if w > 0.0 else "") + String.num(w, 2).replace(".", ",") + " kg")
-	for k in [["ads", "do oka", true], ["reload", "přebíjení", false], ["draw", "tasení", false], ["sway", "klepání rukou", false], ["charge", "nabíjení článku", true]]:
-		var v := float(d.get(k[0], 1.0))
-		if absf(v - 1.0) < 0.001:
+	for r in Game.part_rows(wid, mid):
+		if int(r[2]) == 0:
 			continue
-		var pct := roundi(absf(v - 1.0) * 100.0)
-		var worse: bool = (v < 1.0) if k[2] else (v > 1.0)
-		if not worse and k[0] == "charge":
-			continue      # (the cell's faster charging is its gain, the description says it)
-		out.append("%s o %d %% %s" % [k[1], pct, ("pomaleji" if k[0] != "sway" else "víc") if worse else ("rychleji" if k[0] != "sway" else "míň")])
-	return ("Daň: " + ", ".join(out) + ".") if not out.is_empty() else ""
+		out.append("%s %s" % [String(r[0]).to_lower(), r[1]])
+	return ("Na této zbrani: " + ", ".join(out) + " (100 % = bez dílu).") if not out.is_empty() else ""
 
-## The same as rows for the table (0.72).
+## The gun with everything mounted, as rows for the table (0.72; 2026-11-29 all effects, coloured).
 func _mods_stats_kv(wid: String) -> Array:
-	var w := float(Game.ITEMS[wid]["weight"]) + Game.part_weight(wid)
-	var out := [["Váha", "%s kg" % ("%.1f" % w).replace(".", ",")]]
-	for k in [["ads", "Do oka"], ["reload", "Přebíjení"], ["draw", "Tasení"], ["sway", "Klepání"]]:
-		var v := Game.part_mult(wid, k[0])
-		if k[0] == "ads":
-			v = 1.0 / v
-		out.append([k[1], "%d %%" % roundi(v * 100.0)])
-	if Game.ITEMS[wid].get("laser", false):
-		out.append(["Nabíjení", "%d %%" % roundi(100.0 / Game.part_mult(wid, "charge"))])
+	var out := []
+	for r in Game.mod_rows(wid):
+		out.append([r[0], r[1], UiSkin.OK if int(r[2]) > 0 else (UiSkin.BAD if int(r[2]) < 0 else TEXT)])
 	var sg := Game.sight_of(wid)
 	if not sg.is_empty():
-		out.append(["Míření", ("objektiv %dx" % int(sg.get("zoom", 1.0))) if sg["kind"] == "scope" else ("vlastní mířidla" if sg["kind"] == "iron" else "červený bod")])
+		out.append(["Míření", ("objektiv %dx" % int(sg.get("zoom", 1.0))) if sg["kind"] == "scope" else ("vlastní mířidla" if sg["kind"] == "iron" else "červený bod"), TEXT])
 	return out
 
-## The whole gun as the soldier carries it: weight and how the parts add up.
+## The whole gun as the soldier carries it, as text (tests): the same rows as the table.
 func _mods_stats(wid: String) -> String:
-	var w := float(Game.ITEMS[wid]["weight"]) + Game.part_weight(wid)
-	var t := "Váha se vším: %s kg\n" % ("%.1f" % w).replace(".", ",")
 	var lines := []
-	for k in [["ads", "Do oka"], ["reload", "Přebíjení"], ["draw", "Tasení"], ["sway", "Klepání"]]:
-		var v := Game.part_mult(wid, k[0])
-		if k[0] == "ads":
-			v = 1.0 / v
-		lines.append("%s: %d %%" % [k[1], roundi(v * 100.0)])
-	if Game.ITEMS[wid].get("laser", false):
-		lines.append("Nabíjení: %d %%" % roundi(100.0 / Game.part_mult(wid, "charge")))
-	t += "\n".join(lines)
-	var sg := Game.sight_of(wid)
-	if not sg.is_empty():
-		t += "\nMíření: %s" % ("skrz objektiv %dx" % int(sg.get("zoom", 1.0)) if sg["kind"] == "scope" else ("vlastní mířidla" if sg["kind"] == "iron" else "červený bod"))
-	return t + "\n(100 % = holá zbraň, víc = pomaleji / víc)"
+	for r in _mods_stats_kv(wid):
+		lines.append("%s: %s" % [r[0], r[1]])
+	return "\n".join(lines) + "\n(100 % = holá zbraň, víc = pomaleji / víc)"
 
 ## The chosen gun in 3D with its parts, slowly turning (the merc preview's little world).
 func _gun_preview(parent: Node, wid: String) -> void:
@@ -1365,6 +1343,10 @@ func _build_create() -> void:
 				var r := RandomNumberGenerator.new(); r.randomize()
 				_cr["name"] = Game.random_name(look["female"], r)
 			_build_create())
+		# (0.72.9) hlas vojáka - po výběru zazní ukázka (hláška „Kontakt!“ / „Granát!“...)
+		_cycle(left, "Hlas", Game.voice_names(look.get("female", false)), Game.voice_i(look), func(i):
+			look["voice"] = i
+			_voice_sample(look))
 		_cycle(left, "Vlasy", Game.HAIR_STYLES.map(func(h): return h[1]), _index_of(Game.HAIR_STYLES, look.get("hair", "short")), func(i): look["hair"] = Game.HAIR_STYLES[i][0]; _refresh_preview())
 		_cycle(left, "Barva vlasů", Game.HAIR_COLORS.map(func(h): return h[0]), int(look.get("hair_color", 1)), func(i): look["hair_color"] = i; _refresh_preview())
 		if not look.get("female", false):
@@ -1681,6 +1663,14 @@ func _bump(st: String, d: int) -> void:
 	_build_create()
 
 ## 0.57: the option names of a look list ([key, name] pairs) and a cycle callback that stores the index.
+const VOICE_SAMPLE := ["contact", "grenade", "kill", "reload"]
+var _sample_n := 0
+func _voice_sample(look: Dictionary) -> void:
+	_sample_n += 1
+	var s := Game.merc_line(VOICE_SAMPLE[_sample_n % VOICE_SAMPLE.size()], look)
+	if s != "":
+		Game.play_ui(self, s, -4.0)
+
 func _look_names(list: Array) -> Array:
 	return list.map(func(h): return h[1])
 
@@ -1946,13 +1936,11 @@ func _show_loadout() -> void:
 	for k in left.keys():
 		if int(left[k]) <= 0:
 			left.erase(k)
-	var weight := 0
-	for slot in cur:
-		weight += int(Game.ITEMS[cur[slot]]["weight"])
-	var cap := int(Game.merc.get("strength", 30))
+	var weight := Game.kit_weight(cur)      # (2026-11-29) parts on the guns included (as in the mission)
+	var cap := Game.carry_cap()
 	# 0.72 (návrh A): the soldier's kit on the left (sets, armour, guns, belt and pack), the store as a
 	# table on the right (tabs by kind), the weight on top
-	var scr := _screen(["Před misí", "Výstroj"], "Váha %d / %d kg · síla %d%s" % [weight, cap, cap, "  · PŘETÍŽEN" if weight > cap else ""],
+	var scr := _screen(["Před misí", "Výstroj"], "Váha %s / %s kg · síla %d%s" % [Game.kg_text(weight), Game.kg_text(cap), int(Game.merc.get("strength", 30)), "  · PŘETÍŽEN" if weight > cap else ""],
 		[["LTM", "vzít / vrátit"], ["R", "výchozí výstroj"], ["Esc", "hotovo"]])
 	_panel_title = "VÝSTROJ NA MISI"
 	_hotkeys = {KEY_R: func(): Game.loadout = {}; Game.save_settings(); _show_loadout()}
@@ -2126,7 +2114,7 @@ func _show_loadout() -> void:
 		nm.add_theme_font_size_override("font_size", 8)
 		nm.add_theme_color_override("font_color", TEXT)
 		r.add_child(nm)
-		for v in [str(int(left[item])), str(int(Game.ITEMS[item]["weight"]))]:
+		for v in [str(int(left[item])), Game.kg_text(Game.gun_weight(item))]:      # (2026-11-29) with my parts on it
 			var vl := Label.new()
 			vl.text = v
 			vl.custom_minimum_size = Vector2(24, 0)
@@ -2287,9 +2275,11 @@ func _show_lobby() -> void:
 	# right: what to do
 	var acts := []
 	if host:
-		acts.append(["ZAČÍT MISI", func(): Net.start_mission(quick_params(quick_pick)), "primary"])
+		acts.append(["ZAČÍT MISI", _lobby_start, "primary"])
 	elif Campaign.viewer:
 		acts.append(["ZÁKLADNA A GLÓBUS", func(): _back_target = "lobby"; Game.goto_globe(), "primary"])
+	# (0.72.x) "Připraven" here too (host and friends): the host's start waits for it
+	acts.append(["PŘIPRAVEN", func(): Net.set_ready(not Net.is_ready(Net.my_id())), "ready"])
 	acts.append_array([["VÝSTROJ NA MISI", func(): _back_target = "lobby"; _show_loadout(), ""],
 		["MŮJ VOJÁK", func(): _back_target = "lobby"; _show_merc(), ""],
 		["ÚPRAVY ZBRANÍ", func(): _back_target = "lobby"; _show_mods(), ""],
@@ -2308,11 +2298,19 @@ func _show_lobby() -> void:
 				quick_size = sizes[(sizes.find(quick_size) + 1) % sizes.size()]
 				_show_lobby(), "ghost"]])
 	acts.append(["Odejít", func(): Net.close(); _show_main(), "bad"])
+	_lobby_ready = null
+	_lobby_start_btn = null
 	for act in acts:
 		var b := _small_btn(right, act[0], act[1])
 		b.custom_minimum_size = Vector2(150, 16)
 		match act[2]:
-			"primary": UiSkin.primary(b)
+			"primary":
+				UiSkin.primary(b)
+				if host:
+					_lobby_start_btn = b
+			"ready":
+				b.name = "LobbyReady"
+				_lobby_ready = b
 			"ghost": UiSkin.ghost(b)
 			"bad":
 				UiSkin.ghost(b)
@@ -2320,6 +2318,22 @@ func _show_lobby() -> void:
 	_refresh_lobby()
 
 var _lobby_rows: VBoxContainer
+var _lobby_ready: Button
+var _lobby_start_btn: Button
+var _lobby_go := false     # host: ZAČÍT MISI pressed, waiting for the team to be ready
+
+## Host: start the quick mission - straight away when everybody is ready (or he is alone),
+## otherwise ask the team and wait; a second press starts anyway.
+func _lobby_start() -> void:
+	if _lobby_go or Net.roster.size() < 2 or Net.all_ready():
+		_lobby_go = false
+		Net.stop_waiting()
+		Net.start_mission(quick_params(quick_pick))
+		return
+	_lobby_go = true
+	var qn: String = QUICK[quick_pick][0]
+	Net.ask_ready("Mise: " + qn)
+	_refresh_lobby()
 var _lobby_mic: Label
 var _lobby_sig := ""
 var _lobby_row := {}      # peer -> {"name", "money", "ping", "mic", "state": Label, "kick": Button or null}
@@ -2340,6 +2354,15 @@ func _lobby_cell(row: Node, w: float, col := TEXT) -> Label:
 	return l
 
 func _refresh_lobby() -> void:
+	# the host's start waited for the team: everybody pressed Připraven (wherever the host is in the menu)
+	if _lobby_go:
+		if not Net.is_online() or not multiplayer.is_server() or Net.ready_wait == "":
+			_lobby_go = false
+		elif Net.all_ready():
+			_lobby_go = false
+			Net.stop_waiting()
+			Net.start_mission(quick_params(quick_pick))
+			return
 	if _status == null or not is_instance_valid(_status):
 		return
 	if _lobby_rows == null or not is_instance_valid(_lobby_rows) or not is_inside_tree():
@@ -2422,12 +2445,23 @@ func _refresh_lobby() -> void:
 			var armed := Time.get_ticks_msec() - int(_kick_arm.get(id, -100000)) < 3000
 			kb.text = "Opravdu?" if armed else "Vyhodit"
 			kb.add_theme_color_override("font_color", UiSkin.BAD if armed else TEXT)
+	if _lobby_ready and is_instance_valid(_lobby_ready):
+		var me_ready := Net.is_ready(Net.my_id())
+		_lobby_ready.text = ("[X] " if me_ready else "[ ] ") + "PŘIPRAVEN"
+		_lobby_ready.add_theme_color_override("font_color", UiSkin.OK if me_ready else TEXT)
+	if _lobby_start_btn and is_instance_valid(_lobby_start_btn):
+		var wait := Net.not_ready()
+		_lobby_start_btn.text = ("ZAČÍT HNED" if _lobby_go else "ZAČÍT MISI")
+		_lobby_start_btn.tooltip_text = ("Čeká se: " + ", ".join(wait)) if _lobby_go and not wait.is_empty() else ""
 	var bars := int(clampf(Game.mic_level * 60.0, 0.0, 12.0))
 	var mic := "Mikrofon vypnutý (Nastavení)" if Game.voice_mode == "off" else "Tvůj mikrofon: [%s%s] %s" % ["|".repeat(bars), " ".repeat(12 - bars),
 		"VYSÍLÁŠ" if Net.get_node("LobbyVoice").talking else ("drž Tab" if Game.voice_mode == "ptt" else "ticho")]
 	_status.text = "Hráči (%d/%d):" % [Net.roster.size(), Net.MAX_PLAYERS]
 	if _lobby_mic and is_instance_valid(_lobby_mic):
-		_lobby_mic.text = mic + ("\n" + _last_note if _last_note != "" else "")
+		var waiting := ""
+		if Net.ready_wait != "" and not Net.not_ready().is_empty():
+			waiting = "\nČeká se na připravené: " + ", ".join(Net.not_ready()) + (" (ZAČÍT HNED = bez nich)" if _lobby_go else "")
+		_lobby_mic.text = mic + waiting + ("\n" + _last_note if _last_note != "" else "")
 
 ## Money between teammates (host included): agree who buys what and help each other out.
 var _gift_to := 0
@@ -2505,7 +2539,7 @@ func _autotest() -> void:
 			get_tree().change_scene_to_file("res://scenes/TileEditor.tscn")
 		"modeler", "modclick", "modspeed":
 			get_tree().change_scene_to_file("res://scenes/Modeler.tscn")
-		"geo", "campaign", "campair", "uigeo", "geoevents", "encyshot", "striketest", "geomodels", "basepick", "carttest", "gameover":
+		"geo", "campaign", "campair", "uigeo", "geoevents", "encyshot", "striketest", "geomodels", "basepick", "carttest", "shoptest", "gameover":
 			# (the test machine's merc may still be on the sick bay from an earlier test run)
 			for k in ["heal_days", "injury", "sick", "heal_cid", "heal_seen"]:
 				Game.merc.erase(k)
@@ -2624,7 +2658,7 @@ func _autotest() -> void:
 			get_viewport().get_texture().get_image().save_png("user://modsui_1.png")
 			var ok1 := Game.buy_mod("rifle", "optika") and Game.buy_mod("rifle", "bajonet") and Game.buy_mod("rifle", "rukojet")
 			_show_mods()
-			_mods_hint("%s - %s\n%s" % [Game.MODS["optika"]["name"], Game.MODS["optika"]["desc"], _part_effects("optika")])
+			_mods_hint("%s - %s\n%s" % [Game.MODS["optika"]["name"], Game.MODS["optika"]["desc"], _part_effects("rifle", "optika")])
 			await get_tree().create_timer(1.2).timeout
 			Game.ui_audit(self, "mods_parts")
 			get_viewport().get_texture().get_image().save_png("user://modsui_2.png")
@@ -2648,6 +2682,8 @@ func _autotest() -> void:
 				print("RESULT vnet received %d lost %d dry %d" % [lv.received, rx.lost if rx else -1, rx.underruns if rx else -1])
 				if rx:
 					print("[VNET] late %d dropped %d filled %d jitter %.0f ms cushion %.0f ms" % [rx.late, rx.dropped, rx.rescued, rx.jitter * 1000.0, rx.target() * 1000.0])
+				for l in lv.voice_report():      # (2026-11-28) the performance log's voice lines
+					print("[VNET-LOG]" + l)
 			else:
 				await get_tree().create_timer(1.5).timeout
 				Net.join("127.0.0.1", int(Game.cmd_arg("port", str(Net.PORT))))
@@ -2744,7 +2780,12 @@ func _autotest() -> void:
 		"escort":
 			Net.mission_params = {"escort": true, "craft": -1, "transport": Game.cmd_arg("tr", "heli"), "escort_n": int(Game.cmd_arg("esc", "2")), "pilots": [], "driver": 0}
 			get_tree().change_scene_to_file("res://scenes/Escort.tscn")
-		"town", "zoo", "terror", "shouldershot", "radiosprint", "voice", "club", "uimission", "stance", "wshot", "sightshot", "scopelens", "muzzleshot", "pose", "rlanim", "ufoshot", "mapshot", "objtest", "breaktest", "armstest", "invtest", "actshot", "stuntest", "tactics", "cloakshot", "doorshot", "passcheck", "rooftest", "camoshot", "lookshot", "squadshot", "soundcheck", "dronetest", "dronereal", "airdeath", "vipcheck", "climb", "rocktest", "hitbox", "leaktest", "leakmap", "ufohull", "ufoentry", "lawntest", "darktest", "wedgetest", "leantest", "pockettest", "leaveany", "safeend", "failkit", "newmods", "suitwear", "sentryhome", "sentryrange", "skyshot", "zfight", "suittest", "levgrab", "mirotest", "bijtest", "weaktest", "sgtest", "kanontest", "mgheat", "seedtest", "supplytest", "rockettest", "bvtest", "nadtest", "ohntest", "mystest", "koltest", "lasertest", "lcshot", "ppshot", "bijanim", "afkalien", "softparts", "fpmocap", "vrplay", "vrstrike", "strikeshot", "fpreload", "quickcut", "pronetest", "civanim", "civdeath", "tpwalk", "blendtest", "talenttest", "dragshot", "testroom", "plasmatest", "aitest", "nadetest", "searchtest", "feartest", "squadtest", "packtest", "heattest", "tunetest", "styletest", "dirtest", "nemtest", "civtest", "latetest", "reinfcap", "dropshot", "lzcheck", "gunshots", "topshot", "shieldtest", "shieldshot", "locktest", "mocapgame", "beltthrow", "fireshot", "abase", "radartest", "tasktest", "loadshots", "transport", "uifit", "groundtest", "kerbtest", "ceiltest", "rainshot", "lamptest", "wxtest", "wxshot", "pudcheck", "scorchshot", "tracktest", "lensshot", "interiors", "yardtest", "overlaptest", "spectate", "dazetest", "chaintest", "echotest", "dirtshot", "flaretest", "civpanic", "nvgtest", "civstuck", "squeeze", "civlooks", "fragtest", "claytest", "sentrytest", "convoytest", "bugtest", "quartest", "quiettest", "sabretest", "shielddraw", "scantest", "debugkeys", "gunlag", "alnadetest", "deadcost", "lasttest", "wrecktest", "firelag":
+		"space":
+			# (2026-11-29) the space battle before Mars (space_battle.gd)
+			Net.mission_params = {"escort": true, "space": true, "craft": -1, "transport": "pelikan", "mars_id": -1, "escort_n": int(Game.cmd_arg("esc", "3")), "pilots": [], "driver": 0,
+				"gun": Game.cmd_arg("gun", "cannon"), "heavy": Game.cmd_arg("heavy", "missiles")}
+			get_tree().change_scene_to_file("res://scenes/SpaceBattle.tscn")
+		"town", "zoo", "terror", "shouldershot", "radiosprint", "voice", "club", "uimission", "stance", "wshot", "sightshot", "scopelens", "muzzleshot", "pose", "rlanim", "ufoshot", "mapshot", "objtest", "breaktest", "armstest", "invtest", "actshot", "stuntest", "tactics", "cloakshot", "doorshot", "passcheck", "rooftest", "camoshot", "lookshot", "squadshot", "soundcheck", "dronetest", "dronereal", "airdeath", "vipcheck", "climb", "rocktest", "hitbox", "leaktest", "leakmap", "ufohull", "ufoentry", "lawntest", "darktest", "wedgetest", "leantest", "pockettest", "leaveany", "safeend", "failkit", "newmods", "suitwear", "sentryhome", "sentryrange", "skyshot", "zfight", "suittest", "levgrab", "mirotest", "bijtest", "weaktest", "sgtest", "kanontest", "mgheat", "seedtest", "supplytest", "rockettest", "bvtest", "nadtest", "ohntest", "mystest", "koltest", "lasertest", "lcshot", "ppshot", "bijanim", "afkalien", "softparts", "fpmocap", "vrplay", "vrstrike", "strikeshot", "fpreload", "quickcut", "pronetest", "civanim", "civdeath", "tpwalk", "blendtest", "talenttest", "dragshot", "testroom", "plasmatest", "aitest", "nadetest", "searchtest", "feartest", "squadtest", "packtest", "heattest", "tunetest", "styletest", "dirtest", "nemtest", "civtest", "latetest", "reinfcap", "dropshot", "lzcheck", "gunshots", "topshot", "shieldtest", "shieldshot", "locktest", "mocapgame", "beltthrow", "fireshot", "abase", "radartest", "tasktest", "loadshots", "transport", "uifit", "groundtest", "kerbtest", "ceiltest", "rainshot", "lamptest", "wxtest", "wxshot", "pudcheck", "scorchshot", "tracktest", "lensshot", "interiors", "yardtest", "overlaptest", "spectate", "dazetest", "chaintest", "echotest", "dirtshot", "flaretest", "civpanic", "nvgtest", "civstuck", "squeeze", "civlooks", "fragtest", "claytest", "sentrytest", "convoytest", "bugtest", "quartest", "quiettest", "sabretest", "shielddraw", "scantest", "debugkeys", "gunlag", "alnadetest", "deadcost", "lasttest", "wrecktest", "firelag", "marsdeep":
 			Net.play_solo()
 			Campaign.active = false
 			Net.start_mission({"type": Game.cmd_arg("mtype", "terror"), "biome": Game.cmd_arg("biome", "town"), "night": Game.cmd_arg("day", "0") != "1",
@@ -2819,8 +2860,24 @@ func _autotest() -> void:
 				await get_tree().create_timer(0.2).timeout
 			await get_tree().create_timer(0.5).timeout
 			Net.start_escort({"escort": true, "craft": -1, "transport": "heli", "escort_n": 2, "pilots": Net.roster.keys(), "driver": 0,
-				"gun": Game.cmd_arg("gun", "laser"), "heavy": Game.cmd_arg("heavy", "plasma_cannon"), "hawks": int(Game.cmd_arg("hawks", "1")), "plasma_mags": 20})
-		"airclient", "escortclient":
+				"gun": Game.cmd_arg("gun", "laser"), "heavy": Game.cmd_arg("heavy", "plasma_cannon"), "hawks": int(Game.cmd_arg("hawks", "1")), "plasma_mags": 20,
+				"swarm": Array(Game.cmd_arg("swarm", "scout,scout,scout,scout").split(","))})
+		"spacego":
+			# (2026-11-29) a campaign with the Mars mission: the battle, then the landing (or the way back)
+			Campaign.active = true
+			Campaign.new_campaign("normal")
+			Campaign.data["base_pick"] = false
+			Campaign._add_final()
+			var mm: Dictionary = Campaign.data["missions"][-1]
+			Net.mission_params = {"escort": true, "space": true, "craft": -1, "transport": "pelikan", "mars_id": int(mm["id"]), "escort_n": 2, "pilots": [], "driver": 0}
+			get_tree().change_scene_to_file("res://scenes/SpaceBattle.tscn")
+		"spacehost":
+			Net.host(int(Game.cmd_arg("port", str(Net.PORT))))
+			while Net.roster.size() < 2:
+				await get_tree().create_timer(0.2).timeout
+			await get_tree().create_timer(0.5).timeout
+			Net.start_escort({"escort": true, "space": true, "scene": "res://scenes/SpaceBattle.tscn", "craft": -1, "transport": "pelikan", "mars_id": -1, "escort_n": 3, "pilots": Net.roster.keys(), "driver": 0})
+		"airclient", "escortclient", "spaceclient":
 			Game.merc["name"] = "Wingman"
 			await get_tree().create_timer(1.0).timeout
 			Net.join("127.0.0.1", int(Game.cmd_arg("port", str(Net.PORT))))
@@ -3121,6 +3178,44 @@ func _autotest() -> void:
 				var fa := FileAccess.open("user://merc.cfg", FileAccess.WRITE)
 				fa.store_buffer(bak)
 				fa.close()
+			get_tree().quit()
+		"lreadyhost":
+			# (0.72.x) the lobby: ZAČÍT MISI waits for Připraven, the client's button starts it
+			Game.merc["name"] = "Hostitel"
+			Net.host(int(Game.cmd_arg("port", str(Net.PORT))))
+			while Net.roster.size() < 2:
+				await get_tree().create_timer(0.2).timeout
+			_show_lobby()
+			await get_tree().create_timer(1.0).timeout
+			var has_btn := _lobby_ready != null and is_instance_valid(_lobby_ready)
+			_lobby_start()
+			await get_tree().create_timer(1.0).timeout
+			var waited := _lobby_go and Net.ready_wait != "" and Net.mission_roster.is_empty()
+			print("RESULT lreadyhost button %s waiting %s start_text %s" % [has_btn, waited, _lobby_start_btn.text if _lobby_start_btn else "-"])
+			var t := 0.0
+			while _lobby_go and t < 20.0:
+				await get_tree().process_frame
+				t += get_process_delta_time()
+			print("RESULT lreadyhost started %s after %.1f" % [not _lobby_go and not Net.mission_roster.is_empty(), t])
+			await get_tree().create_timer(3.0).timeout
+			get_tree().quit()
+		"lreadyclient":
+			Game.merc["name"] = "Klient"
+			await get_tree().create_timer(1.0).timeout
+			Net.join("127.0.0.1", int(Game.cmd_arg("port", str(Net.PORT))))
+			while Net.roster.size() < 2:
+				await get_tree().create_timer(0.2).timeout
+			await get_tree().create_timer(0.5).timeout
+			var has_btn := _lobby_ready != null and is_instance_valid(_lobby_ready)
+			while Net.ready_wait == "":
+				await get_tree().create_timer(0.2).timeout
+			await get_tree().create_timer(2.5).timeout      # (the host checks it is still waiting first)
+			var txt0 := _lobby_ready.text if has_btn else "-"
+			var waits := _lobby_mic.text.contains("Klient") if _lobby_mic else false
+			_lobby_ready.pressed.emit()
+			await get_tree().create_timer(0.5).timeout
+			print("RESULT lreadyclient button %s before '%s' waits_shown %s" % [has_btn, txt0, waits])
+			await get_tree().create_timer(2.0).timeout
 			get_tree().quit()
 		"readyhost", "gohost":
 			Campaign.new_campaign("normal")

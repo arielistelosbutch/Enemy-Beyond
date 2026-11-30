@@ -150,20 +150,21 @@ var _last_anim_pos := Vector3.ZERO
 var _speed := 0.0
 var glint_t := 0.0
 
-## (2026-11-26 Ari: „Bijci a Ještěřani jsou fakt hardcore“) the month a race first comes to the
+## (2026-11-26 Ari: „Bijci a Ještěřani jsou fakt hardcore“) the day a race first comes to the
 ## war (= mission.GROUPS["from"], keep in step): a race that joins late does not land at full war
 ## strength on its first day - its "late" (health, aim, heavier guns, mines, traps, the cloak)
 ## counts from when it came, like the greys' did from the start.
-const RACE_FROM := {"levit": 1, "levit_velitel": 1, "ohar": 1,
-	"jestetan": 2, "jestetan_velitel": 2, "lihnoun": 2,
-	"bijec": 3, "bijec_velitel": 3, "nador": 3, "ohnivec": 3, "myslodej": 3, "kolos": 3}
+## (2026-11-30) in DAYS now, like mission.GROUPS: Levité 18, Ještěřani 42, Bijci 68, Myslodějové 92.
+const RACE_FROM := {"levit": 18, "levit_velitel": 18, "ohar": 18,
+	"jestetan": 42, "jestetan_velitel": 42, "lihnoun": 42,
+	"bijec": 68, "bijec_velitel": 68, "nador": 68, "ohnivec": 68, "myslodej": 92, "kolos": 92}
 ## (2026-11-26 Ari: „jak přijdou Ještěřani, začne to být peklo i na snadnou. To by fakt být nemělo.“)
 ## on easy the armoured soldier races are not a wall of their own: [health x, how much of the
 ## armour gives way (0 = all of it holds, 1 = none)]
 const EASY_SOFT := {"jestetan": [0.75, 0.25], "jestetan_velitel": [0.8, 0.2], "bijec": [0.75, 0.25], "bijec_velitel": [0.8, 0.2]}
 
 static func race_start(r: String) -> float:
-	return maxf(15.0, 30.0 * float(RACE_FROM.get(r, 0)))
+	return maxf(15.0, float(RACE_FROM.get(r, 0)))
 
 ## {late: 0..1 over the war, coop: mercenaries beyond the first}.
 static func threat(r := "") -> Dictionary:

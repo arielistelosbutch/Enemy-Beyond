@@ -249,6 +249,13 @@ class Rx:
 	const LOW := 0.07                     # keep at least this much in the sound card buffer
 	const MAX_LAG := 0.35                 # more queued than target + this: skip ahead
 	static var _heard_ms := -100000       # anybody's voice played lately (raises the voice activation threshold)
+	# (2026-11-28) the game's own frame hitches: pump() runs once per frame, so a 150 ms frame
+	# with only 70 ms in the sound card's buffer was an audible hole on the LISTENER's side
+	# (Discord has its own audio thread, we do not). The worst recent frame now grows the cushion.
+	static var worst := 0.0               # seconds, the longest recent frame (decays ~10 s)
+	static var _worst_f := -1
+	static var _old_buf := -1             # --oldvoicebuf=1: the cushion as before (A/B)
+	static var gaps_all := 0              # audible holes in anybody's voice (diagnostics)
 	var pb                                # AudioStreamGeneratorPlayback (or a stand-in in the autotest)
 	var cap := 0
 	var q := {}                           # seq -> samples
@@ -275,6 +282,7 @@ class Rx:
 	var late := 0
 	var underruns := 0
 	var received := 0
+	var gaps := 0                         # (2026-11-28) audible holes: the card ran out while a sentence went on
 
 	var up := 1                           # playback samples per voice sample (UP for real players)
 	var _up: Up = null
@@ -299,7 +307,16 @@ class Rx:
 		return cap - int(pb.get_frames_available()) / up
 
 	func target() -> float:
-		return clampf(0.04 + jitter * 3.0 + boost, 0.06, 0.32)
+		return clampf(maxf(0.04 + jitter * 3.0 + boost, worst * 1.5 + 0.02), 0.06, 0.36)
+
+	static func _frame_watch(delta: float, now: int) -> void:
+		var f := now                      # (several Rx pump in the same frame: count it once)
+		if f == _worst_f:
+			return
+		_worst_f = f
+		if delta > 0.5:
+			return                            # loading a scene: not a hitch during play
+		worst = maxf(minf(delta, 0.25), worst - delta * 0.008)
 
 	## One packet arrived (seq < 0 = no sequence number: just appended in order).
 	func push(seq: int, smp: PackedFloat32Array, now_ms: int = -1) -> void:
@@ -327,10 +344,16 @@ class Rx:
 			var dd := sdiff(seq, _fin_seq)
 			if dd >= -2 and dd <= 4:
 				underruns += 1                # it was not the end of the sentence: the line ran dry
+				gaps += 1
+				gaps_all += 1
+				PerfLog.ev("hlas: díra (vyschlo)")
 				boost = minf(0.12, boost + 0.03)
 				_fin_ms = -100000
 		if playing and next_seq >= 0 and sdiff(seq, next_seq) < 0:
 			late += 1                         # its turn has passed (filled in already)
+			gaps += 1                         # = the voice broke for a moment
+			gaps_all += 1
+			PerfLog.ev("hlas: díra (pozdě)")
 			boost = minf(0.12, boost + 0.01)
 			return
 		if not playing and q.is_empty():
@@ -344,6 +367,10 @@ class Rx:
 			return
 		var now := Time.get_ticks_msec() if now_ms < 0 else now_ms
 		boost = maxf(0.0, boost - delta * 0.01)
+		if _old_buf < 0:
+			_old_buf = 1 if Game.cmd_arg("oldvoicebuf", "") != "" else 0
+		if _old_buf == 0:
+			_frame_watch(delta, now)
 		if not playing:
 			if q.is_empty():
 				return
@@ -352,7 +379,7 @@ class Rx:
 			playing = true
 			_conceal = 0
 			next_seq = _oldest()
-		var low := int(RATE * maxf(LOW, delta * 2.5))
+		var low := int(RATE * maxf(maxf(LOW, delta * 2.5), minf(worst * 1.5, target())))
 		# too far behind (a burst after a hiccup): skip the oldest, catch up
 		while playing and q_len + fill() > int(RATE * (target() + MAX_LAG)) and q.size() > 1:
 			var o := _oldest()

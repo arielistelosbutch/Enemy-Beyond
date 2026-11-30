@@ -4170,9 +4170,6 @@ func _cage(p: Vector3) -> void:
 ## lands on the plain in front of its tunnel.
 func _mars() -> void:
 	var size: float = BLOCK * N
-	for x in N:
-		for z in N:
-			box(Vector3(x * BLOCK + BLOCK / 2, -0.25, z * BLOCK + BLOCK / 2), Vector3(BLOCK, 0.5, BLOCK), Game.mat("mars", 0.5))
 	var center := Vector3(size / 2, 0, size / 2 + 6.0)
 	var hq: Node3D = Game.model("mars_hq")
 	root.add_child(hq)
@@ -4181,12 +4178,27 @@ func _mars() -> void:
 	_solid_mesh(hq)     # 0.70: the dome's sloping foot ran 4 m outside the wall boxes
 	info["ufo"] = center
 	info["pylons"] = []
+	info["portals"] = []
 	var xf: Transform3D = hq.transform
+	# (2026-11-29) the covered way down to the Brain's lair leaves the ground slab through a trench (Hole_0/1)
+	var hole := Rect2()
+	var hc := []
+	for c in hq.get_children():
+		if String(c.name).begins_with("Hole_"):
+			hc.append(xf * (c as Node3D).position)
+	if hc.size() == 2:
+		hole = Rect2(Vector2(minf(hc[0].x, hc[1].x), minf(hc[0].z, hc[1].z)), Vector2(absf(hc[0].x - hc[1].x), absf(hc[0].z - hc[1].z)))
+	info["lair_hole"] = hole
+	for x in N:
+		for z in N:
+			_ground_cut(Rect2(x * BLOCK, z * BLOCK, BLOCK, BLOCK), hole)
 	for c in hq.get_children():
 		var nm := String(c.name)
 		var gp: Vector3 = xf * c.position
 		if nm == "Brain":
 			info["brain"] = gp
+		elif nm.begins_with("Portal_"):
+			info["portals"].append(gp)
 		elif nm.begins_with("Pylon_"):
 			info["pylons"].append(gp)
 		elif nm.begins_with("Spawn_"):
@@ -4208,6 +4220,8 @@ func _mars() -> void:
 		var p := Vector3(rng.randf_range(2, size - 2), 0, rng.randf_range(2, size - 2))
 		if p.distance_to(center) < 20.0 or p.distance_to(info["evac"]) < 8.0 or absf(p.x - size / 2) < 3.0 and p.z < center.z:
 			continue
+		if hole.has_area() and hole.grow(3.5).has_point(Vector2(p.x, p.z)):
+			continue          # (not on the covered ramp going down)
 		if rng.randf() < 0.25:
 			_prop_m("mars_spire", p, rng.randf() * TAU, rng.randf_range(0.7, 1.4))
 		else:
@@ -4216,6 +4230,21 @@ func _mars() -> void:
 		if rng.randf() < 0.3:
 			info["waypoints"].append(p + Vector3(2.5, 0, 0))
 			info["alien_spawns"].append(p + Vector3(2.5, 0.2, 0))
+
+## A block of the Martian ground slab, with the trench of the lair's ramp cut out of it (up to four boxes
+## round the hole).
+func _ground_cut(r: Rect2, hole: Rect2) -> void:
+	var parts := [r]
+	if hole.has_area() and r.intersects(hole):
+		var h := r.intersection(hole)
+		parts = [Rect2(r.position.x, r.position.y, r.size.x, h.position.y - r.position.y),
+			Rect2(r.position.x, h.end.y, r.size.x, r.end.y - h.end.y),
+			Rect2(r.position.x, h.position.y, h.position.x - r.position.x, h.size.y),
+			Rect2(h.end.x, h.position.y, r.end.x - h.end.x, h.size.y)]
+	for q in parts:
+		var rq: Rect2 = q
+		if rq.size.x > 0.01 and rq.size.y > 0.01:
+			box(Vector3(rq.get_center().x, -0.25, rq.get_center().y), Vector3(rq.size.x, 0.5, rq.size.y), Game.mat("mars", 0.5))
 
 func _prop_m(model: String, p: Vector3, yaw: float, sc: float) -> void:
 	var n: Node3D = Game.model(model)

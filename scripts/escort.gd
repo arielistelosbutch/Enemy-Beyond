@@ -20,6 +20,9 @@ var limit := 150.0
 var _sw_sync := 0.0
 var _rotors: Array = []
 var lost_jets := 0
+var tr_hit := 4.0               # one bolt into the transport (the space battle's Pelikán is tougher)
+var tr_r := 9.0                 # how big the transport is for the bolts
+var tr_label := "TRANSPORT"
 
 func _ready() -> void:
 	Game.play_music("interception")
@@ -40,7 +43,7 @@ func _ready() -> void:
 	_loadout()         # (0.72.5) the weapons fitted in the hangar, as in the air fight
 	var n_hawks := int(params.get("hawks", int(Game.cmd_arg("hawks", "0"))))
 	# the transport
-	tr_node = Game.model(tr_kind if tr_kind == "heli" else "dropship")
+	tr_node = Game.model(tr_kind if tr_kind in ["heli", "pelikan"] else "dropship")
 	add_child(tr_node)
 	tr_node.position = Vector3(0, 880, 0)
 	for rn in ["RotorF", "RotorR", "PropL", "PropR"]:
@@ -88,15 +91,26 @@ func _ready() -> void:
 	if jet == null:
 		jet = tr_node       # nobody to fly: watch from the transport
 		down = true
-	# the attackers come from ahead and from the side
-	var n := 3 + (1 if float(Campaign.data.get("day", 0.0)) > 20 else 0) + (1 if esc >= 2 else 0)
+	# the attackers come from ahead and from the side. (2026-11-29) Not always only scouts: the
+	# host picks the mix at the ambush (Campaign.escort_swarm: war stage, difficulty, escort) and
+	# sends it in the params, so every machine builds the same swarm in the same order.
+	var kinds: Array = params.get("swarm", []).duplicate()
+	if kinds.is_empty() and Game.cmd_arg("swarm", "") != "":      # test: --swarm=harvester,raider,scout
+		kinds = Array(Game.cmd_arg("swarm", "").split(","))
+	if kinds.is_empty():
+		for i in _swarm_size(esc):
+			kinds.append("scout")
+	var n := kinds.size()
+	var hp_k := 1.0 + SW_CREW * maxf(0.0, float(pilots.size() - 1))
 	for i in n:
-		var u := Game.model("ufo_scout")
+		var sk: String = String(kinds[i]) if SW.has(String(kinds[i])) else "scout"
+		var st: Dictionary = SW[sk]
+		var u := Game.model("ufo_" + sk)
 		add_child(u)
-		u.scale = Vector3.ONE * 1.6
+		u.scale = Vector3.ONE * float(st["scale"])
 		var eng := AudioStreamPlayer3D.new()
 		eng.stream = Game.loop_stream("ufo_engine")
-		eng.unit_size = 40.0
+		eng.unit_size = 40.0 * float(st["scale"]) / 1.6
 		eng.max_distance = 900.0
 		eng.autoplay = true
 		u.add_child(eng)
@@ -105,13 +119,15 @@ func _ready() -> void:
 		var ul := OmniLight3D.new()
 		ul.light_color = Color(0.6, 0.35, 1.0)
 		ul.light_energy = 4.0
-		ul.omni_range = 40.0
+		ul.omni_range = 40.0 * float(st["scale"]) / 1.6
 		u.add_child(ul)
-		swarm.append({"node": u, "hp": 55.0, "dir": Vector3(0, 0, 1), "vel": Vector3.ZERO, "fire_cd": randf_range(2.0, 4.0),
+		var mhp: float = float(st["hp"]) * (1.0 if sk == "scout" else hp_k)
+		swarm.append({"node": u, "hp": mhp, "max": mhp, "kind": sk, "dir": Vector3(0, 0, 1), "vel": Vector3.ZERO,
+			"fire_cd": randf_range(2.0, 4.0) + float(i) * 0.3,
 			"weave": randf() * 10.0, "jink": Vector3.ZERO, "jcd": 1.0, "alive": true, "goal": u.position})
 	ufo = swarm[0]["node"]
-	ufo_hp = 55.0
-	ufo_max = 55.0
+	ufo_hp = float(swarm[0]["hp"])
+	ufo_max = float(swarm[0]["max"])
 	cam = Camera3D.new()
 	cam.fov = 70
 	cam.far = 6000
@@ -134,10 +150,26 @@ func _ready() -> void:
 	if flying_transport:
 		_say("PŘEPADENÍ! Řídíš %s - uhýbej (A/D), Shift forsáž. Vydrž, dokud to nevzdají." % Campaign.CRAFT_NAMES.get(tr_kind, "transport"), 6.0)
 	elif not down:
-		_say("PŘEPADENÍ! Malá UFO jdou po transportu. Sestřel je, než ho rozstřílejí.", 6.0)
+		_say("PŘEPADENÍ! Na transport jdou UFO: %s. Sestřel je, než ho rozstřílejí." % Campaign.swarm_text(_kinds()), 6.0)
 		_mag_say()
 	else:
 		_say("PŘEPADENÍ! Sedíš v transportu a díváš se, jak ho stíhačky brání.", 6.0)
+
+## (2026-11-29) The attackers by kind: hull, size, speed, how often they fire and how many bolts
+## a volley (the guns), how fast the disc spins, how far out they circle the transport.
+const SW := {
+	"scout": {"hp": 55.0, "scale": 1.6, "speed": 75.0, "cd": [3.0, 4.6], "guns": 1, "spin": 2.5, "orbit": 200.0, "box": 6.0, "name": "průzkumník"},
+	"raider": {"hp": 130.0, "scale": 1.45, "speed": 64.0, "cd": [3.2, 4.8], "guns": 2, "spin": 1.2, "orbit": 230.0, "box": 8.0, "name": "nájezdník"},
+	"harvester": {"hp": 300.0, "scale": 1.25, "speed": 50.0, "cd": [3.6, 5.2], "guns": 3, "spin": 0.4, "orbit": 280.0, "box": 11.0, "name": "Sklízeč"},
+}
+const SW_CREW := 0.35       # hull of the bigger ones per extra player in the air
+
+func _kinds() -> Array:
+	return swarm.map(func(s): return s.get("kind", "scout"))
+
+## how many attackers jump the transport (when the params bring no mix: old saves, tests)
+func _swarm_size(esc: int) -> int:
+	return 3 + (1 if float(Campaign.data.get("day", 0.0)) > 20 else 0) + (1 if esc >= 2 else 0)
 
 func _alive() -> Array:
 	return swarm.filter(func(s): return s["alive"])
@@ -200,17 +232,19 @@ func _pick_target() -> void:
 			lock = 0.0
 		ufo = best["node"]
 		ufo_hp = best["hp"]
+		ufo_max = float(best.get("max", 55.0))
 
 func _swarm_ai(delta: float) -> void:
 	var tp := tr_node.global_position
 	for s in _alive():
 		var n: Node3D = s["node"]
+		var st: Dictionary = SW.get(String(s.get("kind", "scout")), SW["scout"])
 		s["weave"] = float(s["weave"]) + delta
 		var w: float = s["weave"]
 		# circle the transport at 120-220 m and dive in to shoot
 		var to_tr := tp - n.global_position
 		var orbit := to_tr.cross(Vector3.UP).normalized() * (1.0 if int(w * 0.3) % 2 == 0 else -1.0)
-		var want := (to_tr.normalized() * (1.0 if to_tr.length() > 200.0 else -0.3) + orbit * 0.8).normalized()
+		var want := (to_tr.normalized() * (1.0 if to_tr.length() > float(st["orbit"]) else -0.3) + orbit * 0.8).normalized()
 		# a Sokol right behind: break away
 		for jt in _jets():
 			var jp: Vector3 = jt["pos"]
@@ -225,16 +259,16 @@ func _swarm_ai(delta: float) -> void:
 					rk["lost"] = true
 		s["jink"] = (s["jink"] as Vector3).lerp(Vector3.ZERO, clampf(delta * 1.8, 0, 1))
 		s["dir"] = (s["dir"] as Vector3).slerp(want, clampf(delta * 1.6, 0, 1)).normalized()
-		s["vel"] = (s["dir"] as Vector3) * 75.0 + s["jink"] + Vector3(0, sin(w * 2.0) * 5.0, 0)
+		s["vel"] = (s["dir"] as Vector3) * float(st["speed"]) + (s["jink"] as Vector3) * (float(st["speed"]) / 75.0) + Vector3(0, sin(w * 2.0) * 5.0, 0)
 		n.global_position += (s["vel"] as Vector3) * delta
 		n.global_position.y = clampf(n.global_position.y, 780.0, 1100.0)
-		n.rotate_y(delta * 2.5)
-		if float(s["hp"]) < 30.0 and randf() < delta * 6.0:
+		n.rotate_y(delta * float(st["spin"]))
+		if float(s["hp"]) < float(s.get("max", 55.0)) * 0.5 and randf() < delta * 6.0:
 			_puff(n.global_position)
 		# fire: mostly at the transport, sometimes at the jet that hunts it
 		s["fire_cd"] = float(s["fire_cd"]) - delta
 		if float(s["fire_cd"]) <= 0.0:
-			s["fire_cd"] = randf_range(3.0, 4.6)
+			s["fire_cd"] = randf_range(float(st["cd"][0]), float(st["cd"][1]))
 			var aim_at := tp + tr_vel * (to_tr.length() / 300.0)
 			var aimed_at := tp
 			if randf() < 0.3:
@@ -246,12 +280,18 @@ func _swarm_ai(delta: float) -> void:
 						aimed_at = jt2["pos"]
 			aim_at = _decoy_aim(aim_at, aimed_at)
 			if aim_at.distance_to(n.global_position) < 650.0:
-				var dir := (aim_at - n.global_position).normalized()
-				dir = (dir + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.035).normalized()
-				if net:
-					_bolt.rpc(n.global_position + dir * 9.0, dir)
-				else:
-					_bolt(n.global_position + dir * 9.0, dir)
+				# a volley: one bolt from every gun, from round the hull
+				var guns := int(st["guns"])
+				var rim := 4.0 * float(st["scale"])
+				for g in guns:
+					var off := Vector3.ZERO if guns == 1 else Vector3(cos(TAU * g / guns), 0, sin(TAU * g / guns)) * rim
+					var from := n.global_position + off
+					var dir := (aim_at - from).normalized()
+					dir = (dir + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.035).normalized()
+					if net:
+						_bolt.rpc(from + dir * 9.0, dir)
+					else:
+						_bolt(from + dir * 9.0, dir)
 
 ## (0.7x) The wing for orders: other players' jets and the wingmen.
 func _wing_count() -> int:
@@ -414,9 +454,9 @@ func _projectiles(delta: float) -> void:
 		var n: Node3D = bo["node"]
 		var nxt: Vector3 = n.global_position + bo["vel"] * delta
 		bo["life"] -= delta
-		if _seg_hits(n.global_position, nxt, tr_node.global_position, 9.0):
+		if _seg_hits(n.global_position, nxt, tr_node.global_position, tr_r):
 			if host:
-				tr_hp -= 4.0 * armor_k()
+				tr_hp -= tr_hit * armor_k()
 				if tr_hp < 50.0 and randf() < 0.5:
 					_puff(tr_node.global_position)
 			if flying_transport:
@@ -492,7 +532,8 @@ func _ufo_gone(i: int) -> void:
 	_flash(n.global_position, 30.0)
 	Game.play_ui(self, "explosion", 0)
 	n.visible = false
-	_say("UFO SESTŘELENO! Zbývá %d." % _alive().size(), 2.0)
+	var nm: String = String(SW.get(String(swarm[i].get("kind", "scout")), SW["scout"])["name"])
+	_say("%s SESTŘELEN! Zbývá %d." % [nm.to_upper(), _alive().size()], 2.0)
 
 # ---- network ------------------------------------------------------------------------------------
 func _net_e(delta: float) -> void:
@@ -578,7 +619,7 @@ func _end(o: String) -> void:
 			_flash(tr_node.global_position, 25.0)
 			Game.play_ui(self, "explosion", 2)
 			_say("TRANSPORT ZASAŽEN! Pilot nouzově přistává - mise je ztracena.", 6.0)
-	print("[ESCORT] outcome=%s tr_hp=%.0f alive=%d jet_hp=%.0f t=%.1f" % [o, tr_hp, _alive().size(), jet_hp, t])
+	print("[ESCORT] outcome=%s tr_hp=%.0f alive=%d jet_hp=%.0f t=%.1f swarm=%s" % [o, tr_hp, _alive().size(), jet_hp, t, ",".join(_kinds())])
 
 func _finish() -> void:
 	if _finished:
@@ -618,15 +659,16 @@ func _draw_hud() -> void:
 		var p: Vector3 = (s["node"] as Node3D).global_position
 		if not cam.is_position_behind(p):
 			var sp := cam.unproject_position(p)
-			c.draw_rect(Rect2(sp - Vector2(6, 6), Vector2(12, 12)), Color(1, 0.35, 0.3, 0.8), false, 1.0)
+			var bx: float = float(SW.get(String(s.get("kind", "scout")), SW["scout"])["box"])
+			c.draw_rect(Rect2(sp - Vector2(bx, bx), Vector2(bx, bx) * 2.0), Color(1, 0.35, 0.3, 0.8), false, 1.0)
 	# the transport
 	var tcol := Color(0.6, 0.9, 1.0)
 	if not cam.is_position_behind(tr_node.global_position) and not flying_transport:
 		var tp := cam.unproject_position(tr_node.global_position)
 		c.draw_arc(tp, 9, 0, TAU, 14, tcol, 1.5)
-		txt.call(tp + Vector2(11, 3), "TRANSPORT", tcol, 7)
+		txt.call(tp + Vector2(11, 3), tr_label, tcol, 7)
 	_hplate(c, Rect2(4, 4, 178, 46))
-	txt.call(Vector2(12, 18), "TRANSPORT %d %%" % int(maxf(tr_hp, 0)), tcol if tr_hp > 40 else Color(1, 0.4, 0.3), 9)
+	txt.call(Vector2(12, 18), "%s %d %%" % [tr_label, int(maxf(tr_hp, 0))], tcol if tr_hp > 40 else Color(1, 0.4, 0.3), 9)
 	_hbar(c, Rect2(12, 23, 160, 7), tr_hp / 100.0, tcol if tr_hp > 40 else Color(1, 0.4, 0.3))
 	txt.call(Vector2(12, 43), "UFO: %d   vydržet ještě %d s" % [_alive().size(), int(maxf(0, limit - t))], Color(1.0, 0.74, 0.32), 9)
 
@@ -650,7 +692,7 @@ func _process(_d: float) -> void:
 	var kit_test := Game.autotest() != "escort" or Game.cmd_arg("kit", "") == "1"
 	if t > 7.0 and not _kit_said and kit_test:
 		_kit_said = true
-		print("RESULT escortkit %s gun %s heavy %s hawk %s fired %d heavy %d/%d" % [Game.autotest(), gun, heavy, hawk, _shots, heavy0 - heavy_ammo, heavy0])
+		print("RESULT escortkit %s gun %s heavy %s hawk %s fired %d heavy %d/%d swarm %s" % [Game.autotest(), gun, heavy, hawk, _shots, heavy0 - heavy_ammo, heavy0, ",".join(_kinds())])
 	# (the host stays a little longer, so the client is not thrown out before it reports)
 	if kit_test and t > (10.0 if Game.autotest() == "escorthost" else 7.2):
 		get_tree().quit()

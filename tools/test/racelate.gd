@@ -15,7 +15,7 @@ func _initialize() -> void:
 			for g2 in M.GROUPS:
 				for k2 in ["soldier", "officer", "beast", "terror"]:
 					if M.GROUPS[g2][k2] == r:
-						want = mini(want, int(M.GROUPS[g2]["from"]))
+						want = mini(want, int(M.GROUPS[g2]["from"]))  # dny (2026-11-30)
 			if int(A.RACE_FROM.get(r, 0)) != want:
 				print("FAIL race_from %s %d != %d" % [r, int(A.RACE_FROM.get(r, 0)), want])
 				ok = false
@@ -30,8 +30,8 @@ func _initialize() -> void:
 	print("[RACELATE] " + " | ".join(out))
 	net.mission_params = {"day": 103.0}
 	ok = ok and is_equal_approx(float(A.threat("grey")["late"]), 88.0 / 90.0)
-	ok = ok and is_equal_approx(float(A.threat("bijec")["late"]), 13.0 / 90.0)
-	ok = ok and is_equal_approx(float(A.threat("jestetan")["late"]), 43.0 / 90.0)
+	ok = ok and is_equal_approx(float(A.threat("bijec")["late"]), 35.0 / 90.0)
+	ok = ok and is_equal_approx(float(A.threat("jestetan")["late"]), 61.0 / 90.0)
 	net.mission_params = {"day": 200.0}
 	ok = ok and float(A.threat("bijec")["late"]) == 1.0
 	ok = ok and float(A.RACES["jestetan"]["bite"][1]) <= 30.0

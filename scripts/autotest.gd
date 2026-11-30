@@ -96,6 +96,7 @@ func _process(delta: float) -> void:
 		"spectate": preload("res://scripts/autotest_spectate.gd").run(self, p)
 		"alnadetest", "alnadehost", "alnadeclient": preload("res://scripts/autotest_alnade.gd").run(self, p)
 		"lasttest", "lasthost", "lastclient": preload("res://scripts/autotest_last.gd").run(self, p)
+		"marsdeep": preload("res://scripts/autotest_mars.gd").run(self, p)
 		"shouldershot": preload("res://scripts/autotest_shoulder.gd").run(self, p)
 		"radiosprint": preload("res://scripts/autotest_shoulder.gd").radio(self, p)
 		"dazetest", "dazebase": preload("res://scripts/autotest_daze.gd").run(self, p)
@@ -473,7 +474,7 @@ func _process(delta: float) -> void:
 			if t > 25.0:
 				out("RESULT players=%d aliens=%d" % [m().players().size(), m().aliens().size()])
 				get_tree().quit()
-	if t > (float(Game.cmd_arg("timeout", "1500")) if mode == "squeeze" else 300.0 if mode in ["sightshot", "scopelens", "lasttest", "lasthost", "lastclient"] else 120.0) and mode != "campaign" and mode != "tactics" and mode != "dirtest":
+	if t > (float(Game.cmd_arg("timeout", "1500")) if mode == "squeeze" else 300.0 if mode in ["sightshot", "scopelens", "lasttest", "lasthost", "lastclient", "marsdeep"] else 120.0) and mode != "campaign" and mode != "tactics" and mode != "dirtest":
 		out("TIMEOUT")
 		get_tree().quit()
 
@@ -6207,6 +6208,15 @@ func _soundcheck(p: Node) -> void:
 	for sx in ["male", "female"]:
 		for l in ["reload", "contact", "grenade", "hit", "kill", "help"]: names["merc_%s_%s" % [l, sx]] = "hláška vojáka"
 		for l in ["help", "here", "thanks", "cry"]: names["civ_%s_%s" % [l, sx]] = "hláška civilisty"
+	# (0.72.9) hlasy na výběr: má-li hlas nahrávky, musí je mít ke každé hlášce
+	for sx in ["male", "female"]:
+		for v in 4:
+			var lines := {"merc": ["reload", "contact", "grenade", "hit", "kill", "help"], "civ": ["help", "here", "thanks", "cry"]}
+			for who in lines:
+				var have: Array = lines[who].filter(func(l): return Game._takes("%s_%s_%s_v%d" % [who, l, sx, v]) > 0)
+				if have.size() > 0 and have.size() < lines[who].size():
+					bad += 1
+					out("[SND] CHYBA: hlas %s %s v%d má jen hlášky %s" % [who, sx, v, have])
 	# impact_kind: povrchy z mapy musí dát známý dopad
 	for sf in Game.TEX_SURFACE.values():
 		if not Game.IMPACT_SURF.has(sf):
