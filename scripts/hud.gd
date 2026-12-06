@@ -2130,6 +2130,16 @@ static func settings_ui(box: Control) -> void:
 	tm.add_theme_font_size_override("font_size", 9)
 	tm.toggled.connect(func(on): Game.tactical_music = on; Game.save_settings())
 	pg["snd"].add_child(tm)
+	# (0.73, Ari) hlášky vojáků a civilistů: plné / strohé / žádné
+	var co := OptionButton.new()
+	co.name = "Callouts"
+	co.focus_mode = Control.FOCUS_NONE
+	co.add_theme_font_size_override("font_size", 9)
+	for i in [2, 1, 0]:
+		co.add_item("Hlášky postav: " + ["Bez hlášek", "Strohé hlášení (jen to důležité)", "Plné hlášení (i nadávky a hecování)"][i], i)
+	co.select(co.get_item_index(Game.callouts))
+	co.item_selected.connect(func(ix): Game.callouts = co.get_item_id(ix); Game.save_settings())
+	pg["snd"].add_child(co)
 	var inv := CheckBox.new()
 	inv.text = "Obrátit osu Y"
 	inv.button_pressed = Game.invert_y
@@ -2137,6 +2147,14 @@ static func settings_ui(box: Control) -> void:
 	inv.add_theme_font_size_override("font_size", 9)
 	inv.toggled.connect(func(on): Game.invert_y = on; Game.save_settings())
 	pg["ctl"].add_child(inv)
+	var ls := CheckBox.new()
+	ls.text = "Začínat misi se zapnutou svítilnou"
+	ls.tooltip_text = "Vypnuto = na začátku mise svítilna nesvítí, zapneš si ji sám (%s)." % Game.key_name("flashlight")
+	ls.button_pressed = Game.light_start
+	ls.focus_mode = Control.FOCUS_NONE
+	ls.add_theme_font_size_override("font_size", 9)
+	ls.toggled.connect(func(on): Game.light_start = on; Game.save_settings())
+	pg["ctl"].add_child(ls)
 	var vol := CheckBox.new()
 	vol.text = "Objemová mlha (náročnější, od příští mise)"
 	vol.button_pressed = Game.volumetric

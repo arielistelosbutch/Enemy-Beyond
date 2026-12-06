@@ -8,6 +8,7 @@ Run: python3 tools/blender/props.py <outdir> [--only cow,dropship] [--gallery ou
 import sys, os, math, random
 sys.path.insert(0, os.path.dirname(__file__))
 from kit import *
+from side_door import wall, frame, door, in_door, Y0, Y1
 
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--") and not a.endswith(".png") and "," not in a]
 OUTDIR = ARGS[0] if ARGS else "."
@@ -108,6 +109,7 @@ def dropship():
     black = mat2("KondorBlack", (0.03, 0.03, 0.035), 0.8)
     screen = mat2("KondorScreen", (0.25, 0.85, 0.5), emit=1.5)
     rubber = mat2("KondorTyre", (0.03, 0.03, 0.03), 0.95)
+    M = dict(hull=hull, dark=hull2, steel=steel, warn=warn, black=black, inner=inner, glass=glass, redl=redl, stencil=stencil)
     p = []
     tilts = []
     L = 8.0
@@ -158,24 +160,30 @@ def dropship():
 
     # ---- the cabin shell (slabs, so the inside shows from the cabin) ----------------------------------------------
     for x in (1, -1):
-        p.append(bx(hull, (1.72 * x, 0, 1.45), (0.25, L, 2.6), 0.03))                          # side wall
+        p += wall(hull, x, 1.72, 0.25, 0.15, 2.75)                                              # side wall (door gap, 2026-12-06)
         p.append(bx(hull, (1.62 * x, 0, 3.0), (0.62, L, 0.25), 0.03, rot=(0, 0.78 * x, 0)))   # chamfered roof edge
-        p.append(bx(hull2, (1.6 * x, 0, 0.12), (0.62, L, 0.3), 0.03, rot=(0, -0.6 * x, 0)))   # chamfered belly edge
+        for a, c in ((-4.0, Y0 - 0.02), (Y1 + 0.02, 4.0)):                                      # chamfered belly edge
+            p.append(bx(hull2, (1.6 * x, (a + c) / 2, 0.12), (0.62, c - a, 0.3), 0.03, rot=(0, -0.6 * x, 0)))
         # side sponson along the lower hull (gear bays, fuel)
-        p.append(bx(hull2, (2.0 * x, -0.2, 0.45), (0.42, 6.2, 0.7), 0.08, seg=2))
-        p.append(bx(panel, (2.22 * x, -0.2, 0.45), (0.03, 5.6, 0.42), 0.01))
+        p.append(bx(hull2, (2.0 * x, -0.5, 0.45), (0.42, 5.6, 0.7), 0.08, seg=2))
+        p.append(bx(panel, (2.22 * x, -0.5, 0.45), (0.03, 5.0, 0.42), 0.01))
         # panel lines and rivet rows on the outer skin
         for k in range(7):
             y = -3.45 + k * 1.15
-            p.append(box(hull2, (1.85 * x, y, 1.5), (0.012, 0.025, 2.4)))
+            if not in_door(y, 0.12):
+                p.append(box(hull2, (1.85 * x, y, 1.5), (0.012, 0.025, 2.4)))
         for z in (0.95, 2.3):
-            p.append(box(hull2, (1.85 * x, 0, z), (0.012, L - 0.1, 0.025)))
+            if z < 2.2:
+                for a, c in ((-3.95, Y0 - 0.2), (Y1 + 0.08, 3.95)):
+                    p.append(box(hull2, (1.85 * x, (a + c) / 2, z), (0.012, c - a, 0.025)))
+            else:
+                p.append(box(hull2, (1.85 * x, 0, z), (0.012, L - 0.1, 0.025)))
             for k in range(26):
-                p.append(screw(steel, (1.855 * x, -3.9 + k * 0.31, z + 0.06), 0.012))
-        # the side door (forward), with a handle and a small window
-        p.append(bx(panel, (1.86 * x, 2.7, 1.25), (0.04, 1.0, 1.9), 0.02))
-        p.append(bx(glass, (1.885 * x, 2.7, 1.75), (0.02, 0.45, 0.4), 0.01))
-        p.append(bx(steel, (1.89 * x, 2.35, 1.2), (0.03, 0.18, 0.04), 0.008))
+                y = -3.9 + k * 0.31
+                if z > 2.2 or not in_door(y, 0.2):
+                    p.append(screw(steel, (1.855 * x, y, z + 0.06), 0.012))
+        # the side door (2026-12-06: a real sliding door; the door leaf is SideDoorL/R, exported apart)
+        p += frame(x, M)
         # three windows behind it
         for i in range(3):
             y = -2.4 + i * 1.3
@@ -185,7 +193,6 @@ def dropship():
         p.append(box(stencil, (1.86 * x, -0.6, 2.62), (0.01, 3.6, 0.08)))
         for k in range(4):
             p.append(box(stencil, (1.862 * x, 0.1 + k * 0.16, 0.95), (0.01, 0.1, 0.22)))
-        p.append(box(warn, (1.862 * x, 3.35, 0.4), (0.01, 0.35, 0.12)))
     p.append(bx(hull, (0, 0, 3.0), (2.6, L, 0.3), 0.04))                                         # roof
     p.append(bx(hull2, (0, 0.6, 3.27), (1.6, 5.2, 0.28), 0.06, seg=2))                         # dorsal spine (engines' drive)
     for k in range(6):
@@ -204,10 +211,11 @@ def dropship():
     for k in range(9):                                                                          # the frames (ribs)
         y = -3.9 + k * 0.975
         for x in (1, -1):
-            p.append(bx(inner, (1.55 * x, y, 1.45), (0.1, 0.09, 2.5), 0.015))
+            if not in_door(y, 0.08):
+                p.append(bx(inner, (1.55 * x, y, 1.45), (0.1, 0.09, 2.5), 0.015))
         p.append(bx(inner, (0, y, 2.71), (3.0, 0.09, 0.1), 0.015))
     for x in (1, -1):
-        p.append(box(inner, (1.585 * x, 0, 1.45), (0.01, L - 0.1, 2.5)))                       # inner lining
+        p += wall(inner, x, 1.585, 0.01, 0.2, 2.7, -3.95, 3.95, b=0.0)                          # inner lining
         # fold-down seats with red webbing, the seat frame under them
         p.append(bx(seat, (1.3 * x, -0.4, 0.5), (0.42, 5.6, 0.07), 0.02))
         for k in range(8):
@@ -216,7 +224,7 @@ def dropship():
             p.append(box(strap, (1.45 * x, y - 0.15, 1.0), (0.012, 0.05, 0.8)))              # straps
             p.append(box(strap, (1.45 * x, y + 0.15, 1.0), (0.012, 0.05, 0.8)))
             p.append(tb(steel, (1.15 * x, y, 0.47), (1.15 * x, y, 0.2), 0.016, 6))           # legs
-        p.append(tb(steel, (1.5 * x, -3.6, 1.32), (1.5 * x, 2.8, 1.32), 0.016, 6))            # grab rail
+        p.append(tb(steel, (1.5 * x, -3.6, 1.32), (1.5 * x, 2.25, 1.32), 0.016, 6))           # grab rail
         # overhead cable tray and a duct
         p.append(bx(hull2, (1.1 * x, -0.4, 2.62), (0.25, 7.0, 0.08), 0.01))
         p.append(tb(inner, (0.7 * x, -3.8, 2.6), (0.7 * x, 3.8, 2.6), 0.07, 10))
@@ -266,7 +274,7 @@ def dropship():
         p.append(box(nav, (6.0 * x, 0.9, 2.2), (0.06, 0.2, 0.08)))
         tilts.append(nacelle(x))
         # landing gear: struts out of the sponsons, twin wheels
-        for y in (2.5, -2.8):
+        for y in (1.9, -2.8):
             p.append(tb(steel, (1.95 * x, y, 0.4), (1.95 * x, y, 0.15), 0.06, 8))
             p.append(bx(hull2, (1.95 * x, y, 0.32), (0.18, 0.3, 0.1), 0.02))
             for dy in (-0.14, 0.14):
@@ -299,7 +307,8 @@ def dropship():
     p.append(bx(hull2, (0, -4.0, 2.88), (3.6, 0.15, 0.3), 0.03))
     p.append(box(redl, (0, -3.9, 2.7), (0.3, 0.02, 0.08)))
     o = join(p, "Kondor")
-    export_glb(os.path.join(OUTDIR, "dropship.glb"), [o] + [q for t in tilts for q in t])
+    doors = [door(1, M, "SideDoorR"), door(-1, M, "SideDoorL")]
+    export_glb(os.path.join(OUTDIR, "dropship.glb"), [o] + doors + [q for t in tilts for q in t])
 
 ALL = dict(cow=cow, dropship=dropship)
 for k, f in ALL.items():

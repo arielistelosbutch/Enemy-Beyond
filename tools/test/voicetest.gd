@@ -42,5 +42,18 @@ func _init() -> void:
 	for q in G.SQUAD:
 		if not q["look"].has("voice"):
 			bad += 1; print("[VOICE] CHYBA: %s bez hlasu" % q["name"])
+	# (2026-12-06) hlášky v nebezpečí: každý hlas má aspoň 2 záběry
+	var races := ["ohar","bijec","jestetan","grey","levit","lihnoun","myslodej","zombie","nador","ohnivec","diskoll","kolos","drtic"]
+	var mlines := ["swear","dry_rough","dry","dying","kill_brag","no_bleed","bleed","nade_in","what","downed","treat","thanks","lost","clear","set","overheat","follow"]
+	for rc in races: mlines.append("race_" + rc)
+	for f in [false, true]:
+		var sx := "female" if f else "male"
+		for v in 4:
+			for l in mlines:
+				if G._takes("merc_%s_%s_v%d" % [l, sx, v]) < 2:
+					bad += 1; print("[VOICE] CHYBA: merc %s %s v%d" % [l, sx, v])
+			for l in ["who","refuse","agree","spot","wait","sick"]:
+				if G._takes("civ_%s_%s_v%d" % [l, sx, v]) < 2:
+					bad += 1; print("[VOICE] CHYBA: civ %s %s v%d" % [l, sx, v])
 	print("RESULT voicetest %s (%d chyb)" % ["ok" if bad == 0 else "FAIL", bad])
 	quit(1 if bad else 0)

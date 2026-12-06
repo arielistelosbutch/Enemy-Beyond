@@ -30,7 +30,7 @@ const HOLD_ACTS := [["tp_body_idle", "stojí"], ["tp_body_idle_2", "stojí 2 (ro
 ## The models come from the game (assets/models) and, while they are being made, from Ari's folder
 ## of new models (animace/Maximo/postavy, *_v2[_rig].glb, read straight from the file).
 const AG_DIR := "res://animace/Maximo/postavy"
-const AG_WEAPONS := ["a_rifle", "a_heavy", "a_pistol"]
+const AG_WEAPONS := ["a_rifle", "a_heavy", "a_pistol", "a_minigun", "a_cannon", "a_rocket", "a_mg"]
 const AG_CLIPS := [["idle", "stojí"], ["walk", "chůze"], ["run", "běh"], ["lurk", "číhá"], ["lurk_walk", "plíží se"], ["aim", "míří"], ["fire", "střílí"], ["attack", "útok"], ["roar", "řev"]]
 var _ag_race := ""
 var _ag_w := ""
@@ -380,7 +380,7 @@ static func model_check() -> Array:
 		var msg := []
 		var b2 := 0
 		if Game.two_handed(id):
-			if not ResourceLoader.exists("res://assets/models/hands_%s.glb" % id) and not id in ["a_rifle", "a_heavy"]:
+			if not ResourceLoader.exists("res://assets/models/hands_%s.glb" % id) and not id in ["a_rifle", "a_heavy", "a_minigun", "a_cannon", "a_rocket", "a_mg"]:
 				msg.append("! chybí ruce pro pohled z očí (hands_%s.glb)" % id); b2 += 1
 			if not PlayerScript.VM_R.has(id):
 				msg.append("- z očí bez vlastní polohy (player.VM_R)")
@@ -1144,6 +1144,7 @@ func _process(delta: float) -> void:
 				if item_node and is_instance_valid(item_node):
 					item_node.transform = AlienScript.gun_anchor(subject, _ag_w, sub2)     # (as alien._gun_tick)
 				if _ag_native and holder and is_instance_valid(holder):
+					AlienScript.finger_pose(sk, 0.0)      # (Bijec hands with fingers: round the gun, as in the game)
 					holder.global_transform = AlienScript.afk_hold_xform(sk, _ag_race, model.global_transform.basis, model.global_transform.basis.get_scale())
 			"alien":
 				var pose: Array = AlienScript.pose_for(sub2, t, float(AlienScript.RACES[subject]["h"]))

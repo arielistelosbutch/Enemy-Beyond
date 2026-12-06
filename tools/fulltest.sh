@@ -135,6 +135,16 @@ pair coop_pot     pothost potclient     "RESULT potpaid pothost paid 315 money \
 pair coop_heal    coophealhost coophealclient "RESULT coopheal host ok" "client t=10 hp [0-9.]+ bleeding 0.00"  7902
 pair safe_out   safeouthost safeoutclient "RESULT safeout host out true players 1 shots 0" "RESULT safeout client finished true hp ([0-9.]+) -> \\1" 7935
 pair coop_evac  coopevachost coopevacclient "reinf cleared: hidden true back true" "client back in the menu, online" 7937
+# (2026-12-06, Ari) the host starts the escort while the client walks back to the globe: the fight wins
+timeout 60 $G --headless --path . -- --autotest=escorthost --port=7906 > $LOG/coop_order_host.log 2>&1 &
+sleep 1
+timeout 60 $G --headless --path . -- --autotest=escortclient --port=7906 --race=1 > $LOG/coop_order_client.log 2>&1
+kill %1 2>/dev/null; wait 2>/dev/null
+if [ "$(cat $LOG/coop_order_*.log | grep -c 'SCRIPT ERROR')" = 0 ] && grep -qE "RESULT escrace want Escort scene Escort loads Escort$" $LOG/coop_order_client.log; then
+  pass=$((pass+1)); report+="OK    coop_order\n"
+else
+  fail=$((fail+1)); report+="CHYBA coop_order\n"
+fi
 # (0.7x, Ari) a failed mission, both fly home with all their kit: nothing of it may be lost
 FAILARGS="--fail=1 --reinf=0"
 timeout 120 $G --headless --path . -- --autotest=coopevachost --port=7983 $FAILARGS > $LOG/coop_failkit_host.log 2>&1 &
@@ -162,6 +172,7 @@ fi
 run wreck_town 200 h "RESULT wrecktest trees [0-9]+ cars [0-9]+ car_smoke true car_burn true car_boom true wreck true chain [1-9][0-9]* tree_burn true tree_fall true lying true stump true" --autotest=wrecktest --mtype=terror --biome=town --seed=3 --day=1
 run wreck_farm 200 h "RESULT wrecktest .* tree_burn true tree_fall true lying true stump true blast_fall true" --autotest=wrecktest --mtype=crash --biome=farm --seed=3 --day=1
 run wreck_stress 200 h "RESULT wreckstress lit 8 cars 6 gone 6" --autotest=wrecktest --stress=1 --mtype=terror --biome=town --seed=3 --day=1
+run haycow 200 h "RESULT haycow hay [1-9][0-9]* cows 2 hay_rifle true shots [0-9]+ hay_laser true hay_ash true cow_dead true cow_lying true moo_gone true" --autotest=wrecktest --haycow=1 --mtype=crash --biome=farm --seed=1 --day=1
 WRARGS="--mtype=terror --biome=town --seed=3 --day=1"
 timeout 200 $G --headless --path . -- --autotest=wreckhost --port=7998 $WRARGS > $LOG/coop_wreck_host.log 2>&1 &
 wrp=$!; sleep 1
@@ -198,6 +209,8 @@ pair coop_cart  econhost econclient  "ECON-HOST\\] credits=1200" "RESULT cart cl
 pair coop_stock stockhost stockclient "RESULT stockhost claim true mine 0 names 'Klient 1' back 1" "RESULT stockclient grenades 4 -> 9 fast true redrawn true" 7953
 pair coop_sick  sickhost sickclient   "RESULT sickhost bravo true locker 2 record 2" "RESULT sickclient alfa 2 sick 1 bravo 2 alfa_left 0 stash [56] -> [56]" 7971
 pair geo_live geolivehost geoliveclient "globe ready \(viewer false\)" "RESULT geolive day \+0\.0[1-9][0-9]* craft moved [1-9]" 7912
+# (2026-12-06) the host walks round his base: the clients' globe clock must not step back
+pair geo_smooth geolivehost geodiagclient "." "RESULT geodiag frames [0-9]+ dayback 0 .* posjump 0 sunjump 0 visflip 0" 7905 "--inbase=1"
 pair ai_coop    aimphost aimpclient "RESULT aimp old 0 players 2 hide [1-9]" "AIMP aimpclient" 7913
 # co-op with four mercenaries: a host and three clients (0.63: the squads know about all of them)
 quad() {   # name, expected in host log, port
@@ -358,9 +371,22 @@ run shoulder   200 h "RESULT shouldershot mean 0\.0[0-9]"  --autotest=shouldersh
 run talenttest 250 h "RESULT talenttest .* ok true"     --autotest=talenttest
 # 0.62 animations: hit reactions, turning on the spot, the Ohař's moods (afk models: only in the game package)
 # (deadclips none: no clip of the model names another skeleton - the Bijec ran in a T-pose, 2026-11-26)
-for r in ohar jestetan zombie bijec bijec_velitel; do
+for r in ohar jestetan zombie bijec bijec_velitel drtic; do
 run afk_$r      300 h "RESULT afkalien $r .* hitplay hit[a-z_0-9]* turnplay turn.* deadclips none" --autotest=afkalien --race=$r --mtype=landed
 done
+# 2026-11-30 the higher races: the Ještěřan's tail lies down after death, the aliens aim their guns
+# with both hands along the barrel (also the new alien weapons: the minigun, cannon, rocket, mg)
+run taildeath   200 h "RESULT taildeath jestetan deaths [1-9][0-9]* up 0" --autotest=taildeath --race=jestetan --mtype=landed
+for g in rifle minigun cannon rocket mg; do
+run alaim_$g    150 h "RESULT alaimshot bijec frames [0-9]+ mean [0-4]\.[0-9]" --autotest=alaimshot --race=bijec --agun=$g --mtype=crash --biome=farm --seed=3 --day=1
+done
+# (2026-11-30) the gun held by code in every state: the hands stay on it, no shaking
+run alhold_jest 150 h "RESULT alholdshot jestetan gun [a-z_]+ idle .*jaw1\.0 .* aim .*jaw0\.0 .* hand 0\.0[0-9] shake 0\.0[0-9]+ body 0\.0[0-5]" --autotest=alholdshot --race=jestetan --mtype=crash --biome=farm --seed=3 --day=1
+run alhold_bij  150 h "RESULT alholdshot bijec gun a_minigun .* hand 0\.0[0-9] shake 0\.0[0-9]+ body 0\.0[0-5]" --autotest=alholdshot --race=bijec --agun=minigun --mtype=crash --biome=farm --seed=3 --day=1
+run alhold_bij1 150 h "RESULT alholdshot bijec gun a_mg .* hand 0\.0[0-9] shake 0\.0[0-9]+ body 0\.0[0-5]" --autotest=alholdshot --race=bijec --agun=mg --mtype=crash --biome=farm --seed=3 --day=1
+# (2026-11-30, 3rd round: "body" = how deep the gun sits inside the CPU-skinned body, m)
+run alhold_jmg  150 h "RESULT alholdshot jestetan gun a_minigun .* hand 0\.0[0-9] shake 0\.0[0-9]+ body 0\.0[0-5]" --autotest=alholdshot --race=jestetan --agun=minigun --mtype=crash --biome=farm --seed=3 --day=1
+run alhold_brk  150 h "RESULT alholdshot bijec gun a_rocket .* hand 0\.0[0-9] shake 0\.0[0-9]+ body 0\.0[0-5]" --autotest=alholdshot --race=bijec --agun=rocket --mtype=crash --biome=farm --seed=3 --day=1
 run civanim     150 h "RESULT civanim [0-9]+ civilians afk idle,walk,run,lurk cower lurk" --autotest=civanim --mtype=terror
 run civdeath    150 h "RESULT civdeath 10 deaths bad 0" --autotest=civdeath --mtype=terror
 # 0.66 Facelift I: the drone's radar in solo, the transport after a mission, the people of the base, the loading screen
@@ -371,11 +397,14 @@ run sentry_pl   200 h "RESULT sentrytest kind plasma placed 1 faces true still_s
 run frag        200 h "RESULT fragtest wood [5-8]/8 bare [0-8]/8 hurt6m [1-9]" --autotest=fragtest --mtype=crash --biome=farm --crew=grey,grey
 run radar       150 h "RESULT radar solo true scanner true kit_scanner false kit_radio false" --autotest=radartest --mtype=crash --biome=farm --day=1
 run rampcheck   200 h "RESULT rampcheck shut true open true" --autotest=rampcheck --prep=1
+run sidedoor    200 h "RESULT sidedoor dropship shut true blocked 2 slid 2 out 2 in 2" --autotest=sidedoor --prep=1 --mtype=crash --biome=farm --seed=3
+run sidedoor_cap 200 h "RESULT sidedoor heli shut true blocked 2 slid 2 out 2 in 2" --autotest=sidedoor --prep=1 --transport=heli --mtype=crash --biome=farm --seed=3
 run transport   150 h "RESULT transport closed true"     --autotest=transport --mtype=crash --biome=farm --day=1
 run task_crash  150 x "RESULT tasktest open true task true fits 0 done true esc true again true hud true keys true" --autotest=tasktest --mtype=crash --biome=farm --day=1
 run task_rescue 150 x "RESULT tasktest open true task true fits 0 done true esc true again true hud true keys true" --autotest=tasktest --mtype=rescue --biome=town --day=1
 run uifit       150 x "RESULT uifit bad 0"               --autotest=uifit --mtype=crash --biome=farm --day=1
 run npcbase     150 h "RESULT npc moved [1-9]"           --autotest=npcshot --shots=0 --wait=25
+run sitshot     150 x "RESULT sitshot posts [1-9][0-9]* bad 0" --autotest=sitshot
 run baseshot    150 x "RESULT baseshot builders 3 inside 0" --autotest=baseshot
 # 0.70 Facelift II: the echo of the place (a reverb on the sounds the game has), dirt and blood, the wall of the fallen, the intro
 run echo_farm   150 h "RESULT echo kinds room,metal,[a-z]*,room open true bus Room" --autotest=echotest --mtype=landed --biome=farm --day=1
@@ -473,4 +502,8 @@ for ov in "terror town temperate 3" "terror town desert 2" "crash farm dry 2" "l
   set -- $ov
   run overlap_$2_$3 200 h "RESULT overlaptest props [0-9]+ pairs 0 .* seen 0 of" --autotest=overlaptest --mtype=$1 --biome=$2 --terrain=$3 --seed=$4 --day=1 --size=large
 done
+# (Ari 30. 11.) doorways free above a step, no barn in a town, at most 2 solid cows only on a farm, no moo in a town
+run farm_town  200 h "RESULT farmtest town doors [0-9]+ blocked 0 barn false cows 0 alive 0 solid 0 moo 0" --autotest=farmtest --mtype=terror --biome=town --seed=3 --day=1
+run farm_farm  200 h "RESULT farmtest farm doors [0-9]+ blocked 0 barn true cows [0-2] alive [0-2] solid [0-2] moo [01]" --autotest=farmtest --mtype=crash --biome=farm --seed=3 --day=1
+run farm_mtn   200 h "RESULT farmtest mountain doors [0-9]+ blocked 0 barn false cows 0 alive 0 solid 0 moo 0" --autotest=farmtest --mtype=crash --biome=mountain --seed=3 --day=1
 echo -e "\n==== VELKÝ TEST: $pass OK, $fail CHYB ====\n$report"

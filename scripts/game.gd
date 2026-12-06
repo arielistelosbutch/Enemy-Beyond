@@ -2,8 +2,8 @@ extends Node
 ## Enemy Beyond - global state: controls, the mercenary's profile, item rules,
 ## shared materials and sounds.
 
-const VERSION := "0.72.9 prototyp"
-const VERSION_NUM := "0.72.9"
+const VERSION := "0.72.10 prototyp"
+const VERSION_NUM := "0.72.10"
 
 # ---- items (like UFO: every item has weight; hands, belt and backpack hold them) ----
 const ITEMS := {
@@ -62,6 +62,16 @@ const ITEMS := {
 		"cap": 20, "cells": 2, "damage": 50, "spread": 1.0, "rate": 0.22, "auto": true, "sound": "plasma", "noise": 30.0, "muzzle": 0.8, "kick": 0.6, "reload": 3.0},
 	"a_heavy": {"name": "Těžká plazma vetřelců", "short": "Cizí těžká", "weight": 11, "type": "weapon", "two": true, "heavy": 0.8, "ammo": "", "alien": true, "know": "laser_tezky",
 		"cap": 5, "cells": 2, "damage": 110, "splash": 2.2, "spread": 0.9, "rate": 0.9, "auto": false, "sound": "plasma_heavy", "noise": 45.0, "muzzle": 0.7, "kick": 2.0, "reload": 4.0},
+	# (2026-11-30, Ari: „aby hráč věděl, že skutečně střílejí z něčeho, co hráč nezná") - the heavier
+	# guns of the soldier races each have their own model; picked up they fire like the alien's gun
+	"a_minigun": {"name": "Plazmový minigun vetřelců", "short": "Cizí minigun", "weight": 18, "type": "weapon", "two": true, "heavy": 0.6, "brace": true, "ammo": "", "alien": true, "know": "plazma",
+		"cap": 60, "cells": 2, "damage": 24, "spread": 3.2, "rate": 0.08, "auto": true, "spinup": 0.8, "sound": "plasma_amg", "noise": 70.0, "muzzle": 0.95, "kick": 0.4, "reload": 4.5},
+	"a_cannon": {"name": "Plazmové dělo vetřelců", "short": "Cizí dělo", "weight": 16, "type": "weapon", "two": true, "heavy": 0.7, "brace": true, "ammo": "", "alien": true, "know": "laser_tezky",
+		"cap": 3, "cells": 2, "damage": 260, "splash": 3.2, "spread": 0.8, "rate": 1.8, "auto": false, "sound": "plasma_cannon", "noise": 60.0, "muzzle": 1.0, "kick": 2.4, "reload": 4.5},
+	"a_rocket": {"name": "Raketomet vetřelců", "short": "Cizí raketomet", "weight": 13, "type": "weapon", "two": true, "heavy": 0.85, "ammo": "", "alien": true, "know": "laser_tezky",
+		"cap": 2, "cells": 2, "damage": 160, "splash": 4.5, "spread": 0.8, "rate": 1.4, "auto": false, "projectile": true, "rocket_kind": "rocket", "sound": "launch", "noise": 80.0, "muzzle": 1.05, "kick": 3.0, "reload": 4.0},
+	"a_mg": {"name": "Plazmový kulomet vetřelců", "short": "Cizí kulomet", "weight": 12, "type": "weapon", "two": true, "heavy": 0.75, "ammo": "", "alien": true, "know": "plazma",
+		"cap": 30, "cells": 2, "damage": 40, "spread": 2.0, "rate": 0.15, "auto": true, "sound": "plasma_amk", "noise": 55.0, "muzzle": 1.0, "kick": 0.8, "reload": 4.0},
 	"a_pack": {"name": "Batoh vetřelce", "short": "Batoh vetřelce", "weight": 0, "type": "salvage"},
 	"stit": {"name": "Balistický štít", "short": "Štít", "weight": 6, "type": "shield"},
 	# 0.80 (Ari: "the lads want a better shield from the alien alloys") - it comes with the laser research:
@@ -756,8 +766,13 @@ const LOAD_WHAT := {"Mission.tscn": "Příprava mise", "Geoscape.tscn": "Velín"
 ## into the new scene. (0.72, Ari: "loading zasekne celou hru, hráči ani neví, že probíhá") What the new
 ## scene then builds in its _ready (a mission's map) reports through load_step() - the bar goes on
 ## moving and the window keeps answering while the map is being built.
+var loads_done: Array = []     # (tests) the scenes load_scene has changed to, in order
 func load_scene(path: String, what := "", short := false) -> void:
 	var tree := get_tree()
+	# (2026-12-06) the host has sent everybody somewhere: no local way back (globe, menu) may overtake it
+	if Net.scene_ordered() and path != Net.scene_cmd:
+		print("[NET] %s skipped - on the way to %s (host)" % [path.get_file(), Net.scene_cmd.get_file()])
+		return
 	drop_parked()
 	if not is_instance_valid(_loading):
 		_loading = LoadingScreen.new()
@@ -786,6 +801,9 @@ func load_scene(path: String, what := "", short := false) -> void:
 	else:
 		tree.change_scene_to_file(path)
 	await tree.scene_changed
+	if path == Net.scene_cmd:
+		Net.scene_cmd = ""
+	loads_done.append(path.get_file().get_basename())
 	if Game.autotest() != "":
 		print("[LOAD] %s: drawn %d times while building, longest still %d ms" % [path.get_file(), load_pumps, load_gap_ms])
 	load_pumps = 0
@@ -870,6 +888,8 @@ func globe_parked() -> bool:
 
 ## Back to the globe: the parked one when it is still this campaign's (at once), else built anew.
 func goto_globe() -> void:
+	if Net.scene_ordered():
+		return
 	if globe_parked():
 		_unpark_globe.call_deferred()
 	else:
@@ -1923,6 +1943,27 @@ var mouse_sens := 1.0      # multiplier
 var invert_y := false
 var fov := 75.0
 var scan_muted := false  # (0.80 Ari) detektor ztlumený klávesou O: nepípá, vetřelci ho neslyší, displej svítí
+var light_start := true  # (0.72.9 Ari) svítilna zapnutá na začátku mise (false = hráč si ji zapne sám, L)
+## (0.73, Ari) Hlášky vojáků a civilistů: 0 = bez hlášek, 1 = strohé (jen taktické), 2 = plné
+## (i nadávky, hecování a řeči mezi sebou). Platí pro to, co slyší tento hráč.
+var callouts := 2
+const CALLOUT_NAMES := ["Bez hlášek", "Strohé hlášení", "Plné hlášení"]
+const CALLOUT_FULL := ["swear", "dry_rough", "dying", "kill_brag", "treat", "thanks", "lost", "no_bleed", "bleed"]
+## Drsnější hláška, kterou strohé hlášení (nebo chybějící nahrávka) nahradí obyčejnou.
+const CALLOUT_BASE := {"no_bleed": "hit", "bleed": "hit"}
+## Plné hlášení: místo taktické hlášky občas ta drsnější [náhrada, šance].
+const CALLOUT_SWAP := {"hit": ["swear", 0.5], "dry": ["dry_rough", 0.5], "kill": ["kill_brag", 0.4]}
+## Hlášky s rasou („Ohař!“) až po pitvě / rozboru – dřív jen „Co to sakra je?!“ (hardcore).
+const RACE_KNOWN_BY := {"grey": "pitva", "levit": "pitva_levit", "jestetan": "pitva_jestetan", "bijec": "pitva_bijec",
+	"drtic": "pitva_bijec", "lihnoun": "pitva_lihnoun", "zombie": "pitva_lihnoun", "ohar": "pitva_ohar",
+	"myslodej": "pitva_myslodej", "nador": "pitva_nador", "ohnivec": "pitva_ohnivec", "diskoll": "rozbor_diskoll", "kolos": "rozbor_kolos"}
+func callout_ok(line: String) -> bool:
+	return callouts >= (2 if line in CALLOUT_FULL else 1)
+## Co voják zakřičí, když uvidí tuhle rasu: „race_<rasa>“, nebo „what“ před pitvou.
+func race_call(race: String) -> String:
+	var r := race.trim_suffix("_velitel")
+	var need: String = RACE_KNOWN_BY.get(r, "")
+	return "race_" + r if need != "" and has_research(need) else "what"
 var cam_bob := 1.0     # (0.68+) how much the camera moves with steps and breath (0 = off)
 const HEAL_MINUTES_PER_HP := 10.0   # veteran: wounds heal in real time, like X-COM's days
 
@@ -1946,7 +1987,9 @@ func load_settings() -> void:
 		invert_y = cf.get_value("controls", "invert_y", false)
 		fov = cf.get_value("controls", "fov", 75.0)
 		cam_bob = cf.get_value("controls", "cam_bob", 1.0)
+		callouts = clampi(int(cf.get_value("audio", "callouts", 2)), 0, 2)
 		scan_muted = cf.get_value("controls", "scan_muted", false)
+		light_start = cf.get_value("controls", "light_start", true)
 		key_binds = {}
 		for a in cf.get_value("keys", "binds", {}):
 			if KEY_DEFAULTS.has(a):
@@ -1986,7 +2029,9 @@ func save_settings() -> void:
 	cf.set_value("controls", "invert_y", invert_y)
 	cf.set_value("controls", "fov", fov)
 	cf.set_value("controls", "cam_bob", cam_bob)
+	cf.set_value("audio", "callouts", callouts)
 	cf.set_value("controls", "scan_muted", scan_muted)
+	cf.set_value("controls", "light_start", light_start)
 	cf.set_value("keys", "binds", key_binds)
 	cf.set_value("video", "retro", retro)
 	cf.set_value("video", "wobble", wobble)
@@ -2419,7 +2464,7 @@ const IMPACT_SURF := {"hard": "concrete", "metal": "metal", "alien": "metal", "w
 	"grass": "dirt", "sand": "dirt", "snow": "dirt", "water": ""}
 const IMPACT_BREAK := {"metal": "metal", "wood": "wood", "crate": "wood", "brick": "concrete", "glass": ""}
 const IMPACT_METAL_RACES := ["diskoll", "kolos", "pylon"]
-const IMPACT_BIG_RACES := ["bijec", "bijec_velitel", "jestetan", "jestetan_velitel", "nador", "ohnivec", "levit", "levit_velitel"]
+const IMPACT_BIG_RACES := ["bijec", "bijec_velitel", "drtic", "jestetan", "jestetan_velitel", "nador", "ohnivec", "levit", "levit_velitel"]
 func impact_kind(world: Node3D, from: Vector3, to: Vector3, map: Dictionary) -> String:
 	var dir := to - from
 	if dir.length() < 0.05:
@@ -2502,7 +2547,8 @@ var _models := {}
 func model(mname: String) -> Node3D:
 	if not _models.has(mname):
 		var _pt := PerfLog.t0()
-		var path := "res://assets/models/%s.glb" % {"hands_a_rifle": "hands_plasma_rifle", "hands_a_heavy": "hands_plasma_rifle"}.get(mname, mname)
+		var path := "res://assets/models/%s.glb" % {"hands_a_rifle": "hands_plasma_rifle", "hands_a_heavy": "hands_plasma_rifle", "hands_a_minigun": "hands_plasma_minigun",
+			"hands_a_cannon": "hands_plasma_cannon", "hands_a_rocket": "hands_rocket_launcher", "hands_a_mg": "hands_plasma_rifle"}.get(mname, mname)
 		_models[mname] = load(path) if ResourceLoader.exists(path) else null
 		PerfLog.took("načtení modelu", _pt)
 		PerfLog.ev("model " + mname)
@@ -2531,6 +2577,7 @@ func model(mname: String) -> Node3D:
 ## shut it swings up into the opening and is stretched a little to fill it up to the lintel; the
 ## hydraulic rams ("RampRams") are only there when it is down.
 const RAMP_SHUT := -(PI / 2 + 0.17)
+const SIDE_DOOR_SLIDE := 1.0     # (tools/blender/side_door.py SLIDE)
 func ship_ramp(ship: Node, open: float) -> void:
 	if ship == null:
 		return
@@ -2543,6 +2590,15 @@ func ship_ramp(ship: Node, open: float) -> void:
 	var rams: Node3D = ship.find_child("RampRams", true, false)
 	if rams:
 		rams.visible = open > 0.97
+	# (2026-12-06, Ari: boční východ) the side doors slide forward together with the ramp; shut
+	# wherever the ramp is shut (prep, flight, air combat, escort, the transport scene, the hangar)
+	for nm in ["SideDoorL", "SideDoorR"]:
+		var d: Node3D = ship.find_child(nm, true, false)
+		if d == null:
+			continue
+		if not d.has_meta("p0"):
+			d.set_meta("p0", d.position)
+		d.position = (d.get_meta("p0") as Vector3) + Vector3(0, 0, -SIDE_DOOR_SLIDE * smoothstep(0.0, 1.0, open))
 
 func _restyle(n: Node) -> void:
 	if n is MeshInstance3D:
@@ -2692,7 +2748,7 @@ func loop_stream(sname: String) -> AudioStream:
 
 ## Sounds with several takes (name_0..name_N-1): a random one each time.
 ## Names that play another sound at a different pitch (a pistol is the rifle's smaller sister).
-const PITCHED := {"plasma_p": ["plasma", 1.18], "laser_p": ["laser", 1.15]}
+const PITCHED := {"plasma_p": ["plasma", 1.18], "laser_p": ["laser", 1.15], "plasma_amg": ["plasma", 0.86], "plasma_amk": ["plasma", 0.72]}
 const VARIANTS := {"plasma_heavy": 10, "casing": 4, "step_heavy": 3, "gear": 4, "sting": 4, "type": 4, "breath": 2,
 	"impact_concrete": 4, "impact_metal": 4, "impact_dirt": 2, "impact_wood": 2, "impact_flesh": 2, "impact_alien": 2, "impact_alien_big": 2, "bullet_whiz": 2,
 	"jestetan_hurt": 2, "jestetan_death": 3, "bijec_hurt": 2, "bijec_death": 2}

@@ -346,7 +346,20 @@ func _desk(p: Vector3, yaw: float, screen := Color(0.3, 1.0, 0.5)) -> void:
 	_bp("bp_desk", p, yaw)
 	var back := Vector3(-sin(yaw), 0, -cos(yaw)) * 0.2
 	box(p + back + Vector3(0, 1.02, 0) + Vector3(sin(yaw), 0, cos(yaw)) * 0.19, Vector3(0.44, 0.3, 0.02) if absf(sin(yaw)) < 0.5 else Vector3(0.02, 0.3, 0.44), Game.color_mat(screen, true), false, 0.0)
-	_chair(p + Vector3(sin(yaw), 0, cos(yaw)) * 0.8, yaw + PI)
+	# 2026-12-06 (Ari: the scientist sat in the chair's back, legs through the seat): the chair is
+	# pushed in closer (0.66 m from the desk's middle, was 0.8) so the hands reach the keyboard, and
+	# whoever types sits on it: the post is the seat itself (see _seat_post)
+	var fw := Vector3(sin(yaw), 0, cos(yaw))
+	_chair(p + fw * CHAIR_AT, yaw + PI)
+	info.get_or_add("desk_seats", []).append({"chair": p + fw * CHAIR_AT, "kb": p + fw * 0.18 + Vector3(0, 0.79, 0), "look": -fw})
+
+const CHAIR_AT := 0.66      # the chair's middle from the desk's middle
+const SIT_FWD := 0.04       # the hips a bit to the front of the seat
+
+## A typing post at the desk at p turned yaw (as _desk): on its chair, facing the screen.
+func _seat_post(crew: String, role: String, p: Vector3, yaw: float) -> void:
+	var fw := Vector3(sin(yaw), 0, cos(yaw))
+	_post(crew, role, p + fw * (CHAIR_AT - SIT_FWD), -fw, "typing")
 
 func _chair(p: Vector3, yaw: float, _col_unused := Color(0.3, 0.45, 0.8)) -> void:
 	_bp("bp_chair", p, yaw)
@@ -500,8 +513,8 @@ func _lab(a: Vector3, w: float) -> void:
 	_desk(a + Vector3(1.0, 0, w - 3.0), PI / 2, Color(1.0, 0.8, 0.3))
 	# the scientists: at the desks (typing), round the autopsy table, at the cabinets and the big screen
 	var crew := "lab%d" % int(a.x * 100 + a.z)
-	_post(crew, "sci", a + Vector3(2.2, 0, w - 1.75), Vector3(0, 0, 1), "typing")
-	_post(crew, "sci", a + Vector3(1.75, 0, w - 3.0), Vector3(-1, 0, 0), "typing")
+	_seat_post(crew, "sci", a + Vector3(2.2, 0, w - 1.0), PI)
+	_seat_post(crew, "sci", a + Vector3(1.0, 0, w - 3.0), PI / 2)
 	_post(crew, "sci", a + Vector3(w * 0.6, 0, w * 0.55 + 0.95), Vector3(0, 0, -1), "interact")
 	_post(crew, "sci", a + Vector3(w * 0.6 - 0.6, 0, w * 0.55 - 0.95), Vector3(0.3, 0, 1), "confused")
 	_post(crew, "sci", a + Vector3(w - 1.25, 0, 2.0), Vector3(1, 0, 0), "write")

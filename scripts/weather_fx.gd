@@ -435,7 +435,7 @@ func draw_lens(c: CanvasItem, mid: Vector2, r: float) -> void:
 ## Every machine prints them itself, from the aliens' own steps (Alien._footsteps): nothing is
 ## sent and nothing marks them - you see them only where your light (or the day) falls on them.
 const TRACK_SHAPE := {"grey": "claw", "grey_velitel": "claw", "lihnoun": "claw", "jestetan": "lizard",
-	"jestetan_velitel": "lizard", "bijec": "big", "bijec_velitel": "big", "zombie": "bare", "ohar": "paw"}
+	"jestetan_velitel": "lizard", "bijec": "big", "bijec_velitel": "big", "drtic": "big", "zombie": "bare", "ohar": "paw"}
 const TRACK_SIZE := {"claw": Vector2(0.16, 0.22), "lizard": Vector2(0.21, 0.32), "big": Vector2(0.27, 0.4),
 	"bare": Vector2(0.12, 0.29), "paw": Vector2(0.16, 0.17)}
 ## The prints: ellipses [x, y, rx, ry, turn] in -1..1 (y+ = the toes).

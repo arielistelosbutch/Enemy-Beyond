@@ -52,6 +52,10 @@ const RACES := {
 		"melee": [14.0, 22.0], "reach": 1.5, "strike_cd": 1.6},
 	"bijec": {"name": "Bijec", "hp": 200.0, "walk": 1.6, "run": 3.6, "armor": 0.75, "model": "bijec", "h": 2.1, "r": 0.42, "eye": 1.96,
 		"bolt": 1.5, "shots": [2, 3], "miss": 0.7, "hide": 0.5, "tac": "soldier", "guns": ["rifle", "rifle", "mg", "cannon"], "nades": true, "bolt_col": Color(0.7, 0.3, 1.0), "no_pain": true, "armor_break": 0.35, "joints": true},
+	## (2026-11-30 Ari: „typ bijce se zbraní zblízka, co prostě běží na tělo“) the Drtič: a Bijec without a gun,
+	## in red war-glow, that runs straight in and beats a man down (melee_alien.gd). Same body, same armour.
+	"drtic": {"name": "Drtič", "hp": 240.0, "walk": 1.7, "run": 4.0, "armor": 0.75, "model": "bijec", "h": 2.1, "r": 0.42, "eye": 1.96,
+		"melee": [40.0, 56.0], "reach": 2.0, "strike_cd": 1.05, "pounce": [11.0, 1.4], "no_pain": true, "armor_break": 0.35, "joints": true},
 	"bijec_velitel": {"name": "Bijec velitel", "hp": 380.0, "walk": 1.6, "run": 3.6, "armor": 0.5, "model": "bijec_velitel", "h": 2.1, "r": 0.42, "eye": 1.96,
 		"bolt": 1.5, "shots": [2, 4], "miss": 0.5, "hide": 0.4, "tac": "soldier", "guns": ["hminigun"], "nades": true, "heal": 3.0, "warcry": true, "no_pain": true, "armor_break": 0.35, "module": true, "joints": true, "bolt_col": Color(1.0, 0.2, 0.15)},
 	"nador": {"name": "Nádor", "hp": 55.0, "walk": 1.0, "run": 1.9, "armor": 1.0, "model": "nador", "scale": 1.2, "h": 0.5, "r": 0.48, "eye": 1.1,
@@ -157,11 +161,11 @@ var glint_t := 0.0
 ## (2026-11-30) in DAYS now, like mission.GROUPS: Levité 18, Ještěřani 42, Bijci 68, Myslodějové 92.
 const RACE_FROM := {"levit": 18, "levit_velitel": 18, "ohar": 18,
 	"jestetan": 42, "jestetan_velitel": 42, "lihnoun": 42,
-	"bijec": 68, "bijec_velitel": 68, "nador": 68, "ohnivec": 68, "myslodej": 92, "kolos": 92}
+	"bijec": 68, "bijec_velitel": 68, "drtic": 68, "nador": 68, "ohnivec": 68, "myslodej": 92, "kolos": 92}
 ## (2026-11-26 Ari: „jak přijdou Ještěřani, začne to být peklo i na snadnou. To by fakt být nemělo.“)
 ## on easy the armoured soldier races are not a wall of their own: [health x, how much of the
 ## armour gives way (0 = all of it holds, 1 = none)]
-const EASY_SOFT := {"jestetan": [0.75, 0.25], "jestetan_velitel": [0.8, 0.2], "bijec": [0.75, 0.25], "bijec_velitel": [0.8, 0.2]}
+const EASY_SOFT := {"jestetan": [0.75, 0.25], "jestetan_velitel": [0.8, 0.2], "bijec": [0.75, 0.25], "bijec_velitel": [0.8, 0.2], "drtic": [0.75, 0.25]}
 
 static func race_start(r: String) -> float:
 	return maxf(15.0, float(RACE_FROM.get(r, 0)))
@@ -248,6 +252,8 @@ func setup(data: Dictionary) -> void:
 		for who in Net.mission_params.get("habits", {}):
 			if "pancir" in Net.mission_params["habits"][who] and rng.randf() < 0.5:
 				gun = "cannon"
+	if Game.autotest() != "" and Game.cmd_arg("agun", "") != "" and R.has("guns"):
+		gun = Game.cmd_arg("agun", "")       # (tests: the gun to hold)
 	# the cloak: officers from the start; as the war goes on, their soldiers get it too
 	var day := float(Net.mission_params.get("day", 0.0))
 	# (2026-11-26) the soldiers' cloak a month after their race came (veteran: two weeks) - not on day one
@@ -490,7 +496,7 @@ var _turn_hold := 0.0
 
 ## Blood by race - and not every one of them bleeds the same (some barely at all).
 const BLOOD := {"grey": Color(0.35, 1.0, 0.45), "levit": Color(0.5, 0.45, 1.0), "jestetan": Color(0.75, 0.95, 0.2),
-	"bijec": Color(1.0, 0.55, 0.12), "myslodej": Color(0.2, 0.95, 1.0), "lihnoun": Color(0.12, 0.55, 0.15),
+	"bijec": Color(1.0, 0.55, 0.12), "drtic": Color(1.0, 0.55, 0.12), "myslodej": Color(0.2, 0.95, 1.0), "lihnoun": Color(0.12, 0.55, 0.15),
 	"ohar": Color(0.62, 0.9, 0.2), "nador": Color(0.82, 1.0, 0.3), "zombie": Color(0.28, 0.04, 0.03)}
 var _blood_c := Color(0, 0, 0, 0)
 var _blood_done := false
@@ -614,6 +620,7 @@ func _afk_springs(sk: Skeleton3D) -> void:
 		chains.append(["tailx_0", "tailx_tip", 0.9, 0.5, 0.35, 0.08])
 	if sk.find_bone("tail.1") >= 0:
 		chains.append(["tail.1", "tail.6", 0.9, 0.5, 0.35, 0.08])     # the tail as a part of its own (afk_tail)
+		_tail_sk = sk
 	sim.setting_count = chains.size()
 	for k in chains.size():
 		var c: Array = chains[k]
@@ -844,6 +851,13 @@ const AFK_MODELS := {
 		"hit_front": "Hit_Small_Front", "hit_back": "Hit_Small_Back", "hit_left": "Hit_Small_Left", "hit_right": "Hit_Small_Right",
 		"death": ["Death_A", "Death_B", "Death_C", "Death_Backward", "Death_Forward", "Death_Headshot", "Death_Left", "Death_Right", "Rifle_Death"],
 		"death_crouch": "Death_Crouching"},
+	# the Drtič: Bijec's body and deaths, the Líhavec's walk and run-in, the Ještěřan's fists and hits
+	"drtic": {"idle": "Idle_ShakeOff", "walk": "Walk", "run": "Run_Anime", "aim": "Crouch_Idle",
+		"lurk": "Crouch_Idle", "lurk_walk": "Crouch_Walk", "attack": ["Punch_Cross", "Hook_Lead", "Headbutt", "Punch_Jab"], "roar": "Roar",
+		"turn": "Quick_Turn_180", "hit": "Hit_Chest",
+		"hit_front": "Hit_Small_Front", "hit_back": "Hit_Small_Back", "hit_left": "Hit_Small_Left", "hit_right": "Hit_Small_Right",
+		"death": ["Death_B", "Death_D", "Death_Backward", "Death_Flying_Back", "Death_Headshot", "Death_Left", "Death_Right", "Death_To_Knees"],
+		"death_crouch": "Death_Crouching"},
 	"bijec": {"idle": "Rifle_Idle", "walk": "Rifle_Walk", "run": "Rifle_Run", "aim": "Rifle_Aim_Idle",
 		"lurk": "Rifle_Kneel_Idle", "lurk_walk": "Rifle_Crouch_Walk", "attack": "Rifle_Butt", "fire": "Rifle_Fire", "roar": "Roar",
 		"turn": "Rifle_Turn", "hit": "Rifle_Hit",
@@ -883,8 +897,15 @@ const AFK_GROUNDED := ["levit", "levit_velitel"]
 ## A race with no afk model of its own wears another's, recoloured (Ari: the Mírotvůrce has nothing
 ## special, the Levit's model and movements in his colours): race -> whose model.
 const AFK_SKIN := {"levit_velitel": "levit"}
+## (the Drtič has a file of its own, animace/afk_drtic.glb = afk_bijec.glb + the fists of the Ještěřan
+## and the gait of the Líhavec, tools/blender/afk_borrow.py: one clip library for both would mix
+## the Bijec's game clips with its)
 ## Material -> [colour, glows] for such a race (the Mírotvůrce: violet like his old model).
-const AFK_RECOLOR := {"levit_velitel": {
+const AFK_RECOLOR := {"drtic": {
+	"BijGlow": [Color(1.0, 0.3, 0.06), true], "BijEye": [Color(1.0, 0.25, 0.1), true],
+	"BijArmor": [Color(0.11, 0.05, 0.06), false], "BijArmor2": [Color(0.2, 0.07, 0.07), false],
+	"BijSkin": [Color(0.42, 0.13, 0.17), false]},
+	"levit_velitel": {
 	"LevSkin": [Color(0.4, 0.27, 0.36), false], "LevSkin2": [Color(0.27, 0.16, 0.24), false],
 	"LevTent": [Color(0.3, 0.12, 0.26), false], "LevVein": [Color(0.22, 0.04, 0.2), false],
 	"LevScar": [Color(0.14, 0.05, 0.12), false],
@@ -1164,6 +1185,7 @@ func _animate(delta: float) -> void:
 		_tentacle_tick(delta)
 	if anim == null:
 		return
+	_finger_tick()
 	_gun_tick()
 	var moved := global_position - _last_anim_pos
 	moved.y = 0
@@ -1295,6 +1317,7 @@ func _corpse_rest() -> void:
 func _death_setup() -> void:
 	_death_t = 0.0
 	_springs_limp()
+	_tail_down_setup()
 	if anim:
 		anim.pause()
 	var hov := float(R.get("hover", 0.0))
@@ -1383,6 +1406,73 @@ func _kolos_splay() -> void:
 	_splay_drop = float(R["h"]) * 0.45
 	_rest_y = -_splay_drop
 
+## (2026-11-30, Ari: the Ještěřan's tail always stuck up into the air when it died) the limp spring
+## could not hold it: Ari's deaths throw the pelvis about, and the soft spring either flung the
+## tail up or let it sink through the ground. Dead, the tail's own spring stops and the tail is
+## laid out on the ground behind the pelvis, segment by segment (a slight curve, never below the
+## ground), blending in over 0.6 s; it follows the body while the death plays, then stays as it is.
+var _tail_sk: Skeleton3D = null
+var _tail_bones: Array = []
+var _tail_len: Array = []
+var _tail_bend := 0.0
+const TAIL_GROUND := 0.07
+func _tail_down_setup() -> void:
+	_tail_bones.clear()
+	if _tail_sk == null or not is_instance_valid(_tail_sk):
+		return
+	for n in ["tail.1", "tail.2", "tail.3", "tail.4", "tail.5", "tail.6"]:
+		var i := _tail_sk.find_bone(n)
+		if i < 0:
+			_tail_bones.clear()
+			return
+		_tail_bones.append(i)
+	_tail_len.clear()
+	for j in _tail_bones.size():
+		if j + 1 < _tail_bones.size():
+			_tail_len.append(_tail_sk.get_bone_global_rest(_tail_bones[j]).origin.distance_to(_tail_sk.get_bone_global_rest(_tail_bones[j + 1]).origin))
+		else:
+			_tail_len.append(0.25)
+	var r := RandomNumberGenerator.new()
+	r.seed = hash(String(name)) + 7
+	_tail_bend = r.randf_range(0.06, 0.16) * (1.0 if r.randf() < 0.5 else -1.0)
+	if _springs and _springs.get_parent() == _tail_sk:
+		_springs.active = false
+
+func _tail_down() -> void:
+	if _tail_bones.is_empty() or not is_instance_valid(_tail_sk) or _death_t > 8.0:
+		return
+	var k := _tail_sk
+	var w := clampf(_death_t / 0.6, 0.0, 1.0)
+	w = w * w * (3.0 - 2.0 * w)
+	var xf := k.global_transform
+	var sc := xf.basis.get_scale().x
+	var inv := xf.affine_inverse()
+	# straight from the rest pose each frame (nothing else poses this skeleton)
+	for i in _tail_bones:
+		k.set_bone_pose_rotation(i, k.get_bone_rest(i).basis.get_rotation_quaternion())
+	var g0 := k.get_bone_global_pose(_tail_bones[0])
+	var p := xf * g0.origin
+	# behind the pelvis: the rest direction of the tail, flat on the ground
+	var tip_rest := k.get_bone_global_rest(_tail_bones[_tail_bones.size() - 1]).origin
+	var h := xf.basis * (tip_rest - g0.origin)
+	h.y = 0.0
+	if h.length() < 0.05:
+		h = global_transform.basis.z
+		h.y = 0.0
+	h = h.normalized()
+	var gy := global_position.y + TAIL_GROUND
+	for j in _tail_bones.size():
+		var bi: int = _tail_bones[j]
+		var L: float = _tail_len[j] * sc
+		h = h.rotated(Vector3.UP, _tail_bend)
+		var ny := maxf(gy, p.y - L * 0.9)
+		var dy := ny - p.y
+		var flat := sqrt(maxf(L * L - dy * dy, 0.0))
+		var q := p + h * flat + Vector3(0, dy, 0)
+		var g := k.get_bone_global_pose(bi)
+		ArmIK._aim(k, bi, g, inv.basis * (q - p), w)
+		p = q
+
 var _landed_dead := false
 func _death_anim(delta: float) -> void:
 	if _death_t < 0.0:
@@ -1390,6 +1480,7 @@ func _death_anim(delta: float) -> void:
 	_death_t += delta
 	if _afk_dying:
 		anim.advance(delta)
+		_tail_down()
 		return
 	var hov := float(R.get("hover", 0.0))
 	var t := _death_t
@@ -1437,6 +1528,10 @@ const BAKED_GUN := ["grey", "grey_velitel", "levit", "levit_velitel", "jestetan"
 const FLOAT_GUN := ["levit", "levit_velitel", "myslodej"]
 ## The heavier GUNS look like the heavy plasma (the rest: the race's own, Campaign.RACE_WEAPON).
 const HEAVY_GUNS := ["mg", "minigun", "cannon", "hminigun", "hcannon", "rocket"]
+## (2026-11-30, Ari: „minigun u bijců, jejich plazmové dělo… aby hráč věděl, že skutečně střílejí
+## z něčeho, co nezná") - the model of each heavy gun; dropped, it is that weapon in a soldier's hands.
+const OWN_GUN := {"minigun": "a_minigun", "hminigun": "a_minigun", "cannon": "a_cannon", "hcannon": "a_cannon",
+	"rocket": "a_rocket", "mg": "a_mg"}
 ## Before any anchor: the gun's barrel (-Z) along the hand bone (+Y), a little out from the wrist.
 const GUN_DEFAULT := Transform3D(Basis(Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(0, -1, 0)), Vector3(0, 0.06, 0))
 var hand_gun: Node3D = null       # the holder on the hand (null: the gun is part of the model)
@@ -1449,7 +1544,11 @@ static func gun_item(race_id: String, gun_id: String) -> String:
 	var w: String = Campaign.RACE_WEAPON.get(race_id, "")
 	if w == "":
 		return ""
-	return "a_heavy" if gun_id in HEAVY_GUNS else w
+	if gun_id in HEAVY_GUNS:
+		# (2026-11-30) each heavy gun its own model (missing file: the old heavy plasma)
+		var own: String = OWN_GUN.get(gun_id, "a_heavy")
+		return own if ResourceLoader.exists("res://assets/models/%s.glb" % own) else "a_heavy"
+	return w
 
 ## The model whose anchor counts: its own, else the commander takes the plain one's.
 static func anchor_model(mname: String, w: String) -> String:
@@ -1462,9 +1561,12 @@ static func anchor_model(mname: String, w: String) -> String:
 ## Shared with the Dílna, so what Ari sets there is what the game does.
 static func gun_anchor(mname: String, w: String, clip := "") -> Transform3D:
 	var am := anchor_model(mname, w)
-	var t := Game.tweak_xform("agun/%s/%s" % [am, w])
+	var aw := w
+	if w in OWN_GUN.values() and not Game.tweaks.has("agun/%s/%s" % [am, w]) and Game.tweaks.has("agun/%s/a_heavy" % am):
+		aw = "a_heavy"         # (a new heavy gun before Ari sets it in the Dílna: the heavy plasma's place)
+	var t := Game.tweak_xform("agun/%s/%s" % [am, aw])
 	if clip != "":
-		t = t * Game.tweak_xform("agun/%s/%s@%s" % [am, w, clip])
+		t = t * Game.tweak_xform("agun/%s/%s@%s" % [am, aw, clip])
 	return t * Game.grip_shift(w)
 
 func _attach_gun(m: Node3D) -> void:
@@ -1484,6 +1586,7 @@ func _attach_gun(m: Node3D) -> void:
 		hand_gun.transform = GUN_DEFAULT
 		if _afk_native:
 			_afk_hold = att
+			hand_gun.top_level = true      # (2026-11-30) placed every frame (_afk_gun_pose): the hand's own IK must not drag it
 	elif race in FLOAT_GUN:
 		hand_gun.name = "Weapon"     # _rigid_anim floats it beside the body and turns it to the target
 		body.add_child(hand_gun)
@@ -1505,6 +1608,10 @@ func _afk_gun_pose() -> void:
 	var aim = null
 	if race in FLOAT_GUN and alert and is_instance_valid(target):
 		aim = target.global_position + Vector3(0, 1.2, 0)
+	var held = AlienAim.pose(self, _rig, get_process_delta_time())
+	if held is Transform3D:
+		hand_gun.global_transform = held
+		return
 	hand_gun.global_transform = afk_hold_xform(_rig, race, global_transform.basis, body.global_transform.basis.get_scale(), aim)
 
 ## Where the gun holder sits on an afk model this frame (the game and the Dílna): in the right hand,
@@ -1514,6 +1621,9 @@ static func afk_hold_xform(rig: Skeleton3D, race_id: String, facing: Basis, sc: 
 	var ri := rig.find_bone("hand_r")
 	var li := rig.find_bone("hand_l")
 	var rp: Vector3 = (rig.global_transform * rig.get_bone_global_pose(ri)).origin
+	var palm = palm_point(rig, "r")
+	if palm != null:
+		rp = palm             # (hands with fingers, afk_hands.py: the gun in the fist, not at the wrist)
 	var ahead := -facing.z.normalized()
 	var fw := ahead
 	if race_id in FLOAT_GUN:
@@ -1523,6 +1633,9 @@ static func afk_hold_xform(rig: Skeleton3D, race_id: String, facing: Basis, sc: 
 				fw = to
 	elif li >= 0:
 		var lp: Vector3 = (rig.global_transform * rig.get_bone_global_pose(li)).origin
+		var lpalm = palm_point(rig, "l")
+		if lpalm != null:
+			lp = lpalm
 		fw = lp - rp
 		if fw.length() < 0.12 or fw.dot(ahead) < 0.0:
 			fw = ahead          # one hand, or the left behind: straight ahead
@@ -1531,6 +1644,70 @@ static func afk_hold_xform(rig: Skeleton3D, race_id: String, facing: Basis, sc: 
 	if absf(fw.dot(up)) > 0.95:
 		up = facing.z.normalized()
 	return Transform3D(Basis.looking_at(fw, up).scaled(sc), rp)
+
+## (2026-11-30) Bijec / Drtič hands from tools/blender/afk_hands.py: their own finger bones
+## (bf<finger>_<joint>_<side>, bth_<joint>_<side>), not keyed by any movement. Each frame they close
+## round the gun (in the hands) or into a fist (none: the Drtič), half open once dead.
+const FINGER_GRIP := [0.9, 1.0, 0.7]
+const FINGER_FIST := [1.5, 1.65, 1.2]
+const THUMB_GRIP := [0.35, 0.45, 0.35]
+const THUMB_FIST := [0.7, 0.6, 0.45]
+func _finger_tick() -> void:
+	if _rig == null or not _afk_native:
+		return
+	var k := 0.0 if (hand_gun != null and hand_gun.get_child_count() > 0) else 1.0
+	finger_pose(_rig, k, 0.5 if dead else 1.0)
+
+## The middle of the closed hand (afk_hands.py bones), or null: under the knuckles, toward the palm.
+static func palm_point(rig: Skeleton3D, side: String):
+	var hi := rig.find_bone("hand_" + side)
+	var ai := rig.find_bone("bf0_0_" + side)
+	var bi := rig.find_bone("bf3_0_" + side)
+	if hi < 0 or ai < 0 or bi < 0:
+		return null
+	var X := rig.global_transform
+	var h := (X * rig.get_bone_global_pose(hi)).origin
+	var a := (X * rig.get_bone_global_pose(ai)).origin
+	var b := (X * rig.get_bone_global_pose(bi)).origin
+	var n := (a - h).cross(b - h).normalized() * (1.0 if side == "r" else -1.0)
+	return h + ((a + b) * 0.5 - h) * PALM_ALONG + n * PALM_DOWN * (a - b).length() / 0.124
+const PALM_ALONG := 0.85
+const PALM_DOWN := 0.055
+
+## k: 0 = round a grip, 1 = a fist; amt scales the whole curl. Bones absent = nothing.
+static func finger_pose(rig: Skeleton3D, k: float, amt: float = 1.0) -> void:
+	var cache = rig.get_meta("eb_fingers") if rig.has_meta("eb_fingers") else null
+	if cache == null:
+		cache = []
+		for side in ["r", "l"]:
+			var sx := -1.0 if side == "r" else 1.0
+			# the rest frame of these bones = the model's space: fingers out along x, palm down (-y),
+			# the thumb toward +z (see afk_hands.py)
+			var o := Vector3(sx, 0, 0)
+			var u := Vector3.UP
+			var s := Vector3(0, 0, 1)
+			for f in 4:
+				for j in 3:
+					var bi := rig.find_bone("bf%d_%d_%s" % [f, j, side])
+					if bi >= 0:
+						cache.append([bi, Vector3(0, 0, -sx), j, false])
+			var tdir := (o * 0.66 + s * 0.6 - u * 0.12).normalized()
+			var tto := (o * 0.3 - u * 0.6 - s * 0.5).normalized()
+			var tax := tdir.cross(tto).normalized()
+			for j in 3:
+				var bi := rig.find_bone("bth_%d_%s" % [j, side])
+				if bi >= 0:
+					cache.append([bi, tax, j, true])
+		rig.set_meta("eb_fingers", cache)
+	for c in cache:
+		var j: int = c[2]
+		var a: float
+		if c[3]:
+			a = lerpf(THUMB_GRIP[j], THUMB_FIST[j], k)
+		else:
+			a = lerpf(FINGER_GRIP[j], FINGER_FIST[j], k)
+		var bi: int = c[0]
+		rig.set_bone_pose_rotation(bi, rig.get_bone_rest(bi).basis.get_rotation_quaternion() * Quaternion(c[1], a * amt))
 
 ## Each frame: the movement's own anchor (only when the movement changed).
 func _gun_tick() -> void:
@@ -1936,7 +2113,7 @@ func damage(dmg: float, from: Vector3, by: Node) -> void:
 ## How a race takes the baton's shock (0.57, ST-01's entry): scales, chitin and synthetic armour
 ## keep the current out, the Nádor has no nerves to speak of; a grey's suit soaks some of it.
 const STUN_K := {"grey": 0.6, "grey_velitel": 0.6, "levit": 0.7, "levit_velitel": 0.6, "jestetan": 0.4, "jestetan_velitel": 0.35,
-	"lihnoun": 0.3, "bijec": 0.35, "bijec_velitel": 0.3, "nador": 0.0, "ohnivec": 0.2}
+	"lihnoun": 0.3, "bijec": 0.35, "bijec_velitel": 0.3, "drtic": 0.35, "nador": 0.0, "ohnivec": 0.2}
 func stun(amount: float, from: Vector3, by: Node) -> void:
 	if dead:
 		return
@@ -1999,6 +2176,10 @@ func _drop_pack() -> void:
 ## Host: the dead alien's gun lies next to it - anyone can pick it up (E).
 func _drop_gun() -> void:
 	var w: String = Campaign.RACE_WEAPON.get(race, "")
+	if _hand_gun_id != "" and Game.ITEMS.has(_hand_gun_id):
+		w = _hand_gun_id       # (what it really held: the minigun, the cannon...)
+	elif gun in OWN_GUN and Game.ITEMS.has(gun_item(race, gun)):
+		w = gun_item(race, gun)
 	if w == "" or not Game.ITEMS.has(w) or not multiplayer.is_server():
 		return
 	var r: Dictionary = Game.ITEMS[w]
@@ -2038,15 +2219,17 @@ func _pl_die() -> void:
 	if hand_gun:
 		hand_gun.visible = false      # (it falls from the hand: _drop_gun lays the real one down)
 	# each race's own death when its recording is there (<race>_death), else the shared one
-	var own := "%s_death" % race.trim_suffix("_velitel")
+	var own := "%s_death" % String(VOICE_AS.get(race, race)).trim_suffix("_velitel")
 	Game.play_at(mission, own if Game.has_sound(own) else "death", global_position, -4)
 
+## A race with the voice of another (the Drtič is a Bijec: its recordings, when Ari makes them).
+const VOICE_AS := {"drtic": "bijec"}
 ## Hit: a short cry by race - [sound, dB, pitch, length in s, from where in the sound].
 ## Stand-ins cut from the sounds we have, until each race has its own <race>_hurt.
 const HURT := {
 	"grey": ["alien", -8.0, 1.35, 0.5, 0.0], "grey_velitel": ["alien", -7.0, 1.25, 0.55, 0.0],
 	"jestetan": ["hiss", -3.0, 0.8, 0.6, 0.2], "jestetan_velitel": ["hiss", -2.0, 0.75, 0.6, 0.2],
-	"bijec": ["growl", -1.0, 0.7, 0.7, 0.0],
+	"bijec": ["growl", -1.0, 0.7, 0.7, 0.0], "drtic": ["growl", 0.0, 0.62, 0.75, 0.0],
 	"levit": ["groan", -6.0, 1.15, 0.6, 0.0], "levit_velitel": ["groan", -5.0, 1.0, 0.7, 0.0],
 	"myslodej": ["whisper", -5.0, 1.3, 0.6, 0.0],
 	"nador": ["hiss", -6.0, 1.35, 0.45, 0.0], "ohnivec": ["fire_ignite", -8.0, 1.4, 0.6, 0.0],
@@ -2060,7 +2243,7 @@ func _hurt_voice() -> void:
 	if now < _hurt_cd or mission == null or dead:
 		return
 	_hurt_cd = now + randf_range(0.9, 1.6)
-	var own := "%s_hurt" % race.trim_suffix("_velitel")
+	var own := "%s_hurt" % String(VOICE_AS.get(race, race)).trim_suffix("_velitel")
 	if Game.has_sound(own):
 		Game.play_at(mission, own, global_position + Vector3.UP * 1.2, -3.0, randf_range(0.94, 1.06))
 		return
@@ -2076,6 +2259,7 @@ const STEPS := {
 	"grey": ["step_alien", -17.0, 0.55, 1.15], "grey_velitel": ["step_alien", -16.0, 0.55, 1.1],
 	"jestetan": ["step_heavy", -7.0, 1.0, 0.95], "jestetan_velitel": ["step_heavy", -6.0, 1.0, 0.9],
 	"bijec": ["step_heavy", -5.0, 1.1, 0.85], "bijec_velitel": ["step_heavy", -4.0, 1.1, 0.8],
+	"drtic": ["step_heavy", -4.0, 1.1, 0.85],
 	"lihnoun": ["step_alien", -15.0, 0.8, 1.3], "zombie": ["surface", -13.0, 0.55, 0.85],
 	"ohar": ["surface", -15.0, 0.75, 1.3],
 }
@@ -2126,7 +2310,7 @@ func _alert_voice() -> void:
 	var v := ""
 	match base:
 		"grey", "levit", "myslodej": v = "alien"
-		"bijec", "jestetan": v = "roar" if randf() < 0.5 else "hiss"
+		"bijec", "jestetan", "drtic": v = "roar" if randf() < 0.5 else "hiss"
 		"lihnoun", "nador": v = "hiss"
 	if v != "":
 		Game.play_at(mission, v, global_position + Vector3.UP, -4)
@@ -3550,6 +3734,9 @@ func _nade_down(nm: String, p: Vector3) -> void:
 	if g == null or g.has_meta("down"):
 		return
 	g.set_meta("down", true)
+	var me: Node = mission.local_player()
+	if me and not me.dead and not me.downed and me.global_position.distance_to(p) < 7.0:
+		me.say("nade_in", 0.9)      # (0.73) „Granát! K zemi!“ – jen když pípá u mě
 	if g.has_meta("rest"):
 		g.set_meta("drift", g.global_position.distance_to(p))     # (how far off my own copy lay - test)
 	g.global_position = p
@@ -4105,6 +4292,7 @@ func _gun_fx(g: String) -> void:
 @rpc("authority", "call_local", "reliable")
 func _plasma(from: Vector3, dir: Vector3, power := 1.0, kind := "plasma", quiet := false) -> void:
 	_fire_anim_t = FIRE_ANIM
+	AlienAim.shot(self)
 	# the big ones (and the drones) fire the heavy plasma, ten takes so it never repeats
 	if kind == "rocket":
 		Game.play_at(mission, "missile_launch", from, 2)
@@ -4440,7 +4628,7 @@ func _psi_fx() -> void:
 ## a guard at the ship's door, a Líhavec feeding...). Every machine lays a pose over the
 ## animation clip while the alien stands at it; any alarm and the job is dropped for good.
 const ACTS := ["", "work", "work_high", "talk", "guard", "stare", "eat", "sniff"]
-const HUMANOID := ["grey", "grey_velitel", "jestetan", "jestetan_velitel", "bijec", "bijec_velitel"]
+const HUMANOID := ["grey", "grey_velitel", "jestetan", "jestetan_velitel", "bijec", "bijec_velitel", "drtic"]
 var _rig: Skeleton3D
 var _act_picked := false
 var _act_spot := Vector3.INF

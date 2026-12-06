@@ -126,6 +126,7 @@ const PREP_TIME := 10.0
 var prep_left := PREP_TIME      # > 0 = the ramp is shut (it opens when everyone pressed Enter)
 var _prep_note := 0.0
 var _door: Node3D
+var _side_shut: Array = []      # (2026-12-06) bodies holding the side doors shut in the prep
 
 func started() -> bool:
 	return go and prep_left <= 0.0
@@ -155,6 +156,19 @@ func _build_door() -> void:
 	_door.add_child(mi)
 	# (0.7x) the transport's own ramp is the door now (the box only when a model has none)
 	mi.visible = _ship_ramp() == null
+	# the side doors (a ship model that has them): shut like the ramp, gone when it is down
+	for sp in map.get("side_doors", []):
+		var sb := StaticBody3D.new()
+		sb.name = "SideDoorShut"
+		var scs := CollisionShape3D.new()
+		var sbs := BoxShape3D.new()
+		sbs.size = Vector3(0.14, 2.0, 1.04)
+		scs.shape = sbs
+		scs.position = Vector3(0, 1.0, 0)
+		sb.add_child(scs)
+		add_child(sb)
+		sb.global_position = sp
+		_side_shut.append(sb)
 	# a red lamp above the ramp: red while closed, green when open
 	var lamp := OmniLight3D.new()
 	lamp.name = "Lamp"
@@ -219,6 +233,11 @@ func _pl_prep_tick(delta: float) -> void:
 		if _door.rotation.x >= PI / 2 + 0.17:
 			_door.queue_free()
 			_door = null
+		if _door == null or _door.rotation.x > 0.6:
+			for sb in _side_shut:
+				if is_instance_valid(sb):
+					(sb as Node).queue_free()
+			_side_shut.clear()
 
 @rpc("authority", "call_local", "reliable")
 func _ready_sync(n: int, total: int, all: bool) -> void:
@@ -506,8 +525,9 @@ func _pl_critters(delta: float) -> void:
 	var pool := ["owl"]
 	if biome in ["farm", "town"]:
 		pool += ["dog", "dog"]
-	# (2026-11-17, Ari) a cow only where cows are: on a farm or a map with a cowshed, not in a town
-	if biome == "farm" or not (map.get("cows", []) as Array).is_empty():
+	# (2026-11-30, Ari: „chce to mít opravdu logický podnět toho, co se dá slyšet“) a cow moos only
+	# from a live cow standing on this map - from where it stands (see _cow_voice)
+	if not cow_near(70.0).is_empty():
 		pool += ["cow"]
 	if biome == "forest":
 		pool += ["owl"]
@@ -517,7 +537,28 @@ func _pl_critters(delta: float) -> void:
 	var a := randf() * TAU
 	var me: Node3D = local_player()
 	var c: Vector3 = me.global_position if me else Vector3(map["size"] / 2.0, 0, map["size"] / 2.0)
+	if s == "cow":
+		var cw: Array = cow_near(70.0)
+		if not cw.is_empty():
+			Game.play_at(self, s, (cw[0] as Vector3) + Vector3(0, 1.2, 0), -6)
+		return
 	Game.play_at(self, s, c + Vector3(cos(a), 0.2, sin(a)) * randf_range(30.0, 55.0), -6)
+
+## A live (standing) cow of this map within @a r m of the local player, as [position], or [].
+func cow_near(r: float, from := Vector3.INF) -> Array:
+	if from == Vector3.INF:
+		var me: Node3D = local_player()
+		if me == null:
+			return []
+		from = me.global_position
+	var best := []
+	var bd := r
+	for cp in map.get("cows_alive", []):
+		var d: float = (cp as Vector3).distance_to(from)
+		if d < bd:
+			bd = d
+			best = [cp]
+	return best
 
 ## The UFO's hatch and the hatches between the halls of a big ship hiss open as someone
 ## (one of us or one of them) steps through: you hear where they come from.
@@ -646,28 +687,29 @@ func _briefing_text() -> String:
 	if not mp.is_empty():
 		var h: float = float(mp.get("hour", 2.0))
 		var flavor := {
-			"crash": "Malé UFO spadlo po zásahu do krajiny. Část posádky mohla přežít a hledá úkryt.",
-			"landed": "UFO přistálo neporušené. Posádka je venku a něco tu dělá. Zatím neví, že o nás ví.",
-			"abduction": "Z okolních stavení zmizeli lidé. Nad krajinou viděli světla. Možná ještě někdo žije.",
-			"mars": "Pelikán přistál na rudé pláni. Před vámi je tunel do jejich velína a za ním Velký mozek - to, co je všechny řídí. Chrání ho štít ze tří pylonů. Zničte pylony, pak mozek. Myslí na vás. Uslyšíte ho.",
-			"rescue": "Nouzový maják vysílá z oblasti, kam dosedlo UFO. Někdo tam přežil a vetřelci po něm jdou. Signál ukazuje směr a vzdálenost (nahoře na obrazovce).",
-			"alienbase": "Výslech prozradil, kde mají základnu: jeskyně pod zemí, vykopané do skály a zarostlé jejich zahradou. Sjíždíte šachtou dolů. Někde v hloubce je velitelské centrum s řídicím jádrem - a v líhni prý drží lidi.",
-			"sabotage": "Tři cizí majáky v krajině vysílají k jejich lodím. Dokud stojí, přicházejí další. Každý maják: drž u něj F 3 sekundy, nálož bouchne za 8 sekund.",
-			"base": "Vetřelci přistáli nad základnou. Vyřadili pojistky - hlavní světla zhasla, svítí jen rudé nouzové lampy. Lezou dovnitř hangárem a šachtou výtahu, ve vlnách. Vydržet a zabít všechny. Znáte tu každou chodbu - oni ne." if Net.mission_params.has("base") else "Vetřelci přistáli u základny v rokli. Kondor stojí na ploše a nikam se neletí. Útočí ve vlnách od okraje rokle. Vydržet a zabít všechny.",
-			"radar": "Spojenecká radarová stanice zmlkla uprostřed noci. Na kraji areálu přistálo UFO a jeho posádka vyřadila proud. Rozvodny jsou tři, rozmístěné po areálu, každá napájí svou část. Radar se zapíná z pultu v domku pod věží - jde to, až budou běžet všechny tři.",
-			"pilot": "Náš Sokol spadl do lesa po souboji s UFO. Pilot se katapultoval, ale vysílačku nemá - nouzový maják zůstal ve vraku. Vetřelci, kteří ho sestřelili, slezli dolů a hledají ho taky. Je zraněný, nejspíš se schoval kousek od místa pádu.",
-			"quarantine": "Armáda uzavřela městečko. Lidé v něm onemocněli něčím, co nezná žádný lékař - a ti, co umřeli, zase vstali. Zdroj nákazy je prý v jednom z domů. Zdraví lidé se schovávají. Ne každý, kdo vypadá zdravě, zdravý je.",
-			"bug": "UFO přistálo neporušené a posádka je venku. Tentokrát ho nechceme zničit - chceme vědět, kam letí. Technici dali štěnici: malý vysílač, který se přichytí na trup. Připevnit ji, aniž by si vás všimli. Když vás odhalí, loď nebude čekat.",
-			"convoy": "Vojenský konvoj veze náklad pro Projekt X. Vetřelci ho zastavili na silnici: hlava kolony hoří, řidiči jsou pryč. Pro náklad letí vrtulník. Do té doby ho nikdo nesmí rozbít.",
-			"recovery": "Tady padl náš tým. Těla leží tam, kde boj skončil, a s nimi všechno, co nesli. Vetřelci, kteří je zabili, odsud neodešli všichni - a vědí, že si pro ně někdo přijde.",
-			"terror": "Vetřelci vtrhli do městečka. Spojení s místními je přerušeno. Poslední hovor na tísňovou linku: \"Je to černé, je to rychlé, a ti, co to zabilo, zase vstávají.\"\nZachraň, koho můžeš (F u vyděšeného civilisty - půjde za tebou do Kondoru).",
+			"crash": "UFO se po zásahu zřítilo do krajiny. Část posádky mohla pád přežít a bude hledat úkryt. Postupujte od vraku, prohledejte okolí a každého vetřelce, kterého najdete, zneškodněte.",
+			"landed": "Radar hlásí neporušenou loď na zemi. Posádka se pohybuje venku a o nás zatím neví. Využijte překvapení: přiblížit se potichu, zaujmout pozice a udeřit naráz.",
+			"abduction": "Z usedlostí v okolí zmizeli lidé, místní hlásí světla nad krajinou. Nepřítel je pořád v oblasti. Prohledejte ji dům po domu a každého vetřelce zneškodněte. Možná ještě není pozdě.",
+			"mars": "Tohle je konec cesty. Pelikán přistál na Marsu u vstupu do jejich velína. Uvnitř je Velký mozek, který řídí celou invazi. Kryje ho štít ze tří pylonů: nejdřív pylony, pak mozek. Ústup není. Hodně štěstí, vojáci.",
+			"rescue": "Z oblasti, kde přistálo UFO, vysílá nouzový maják. Vysílá ho člověk, který o nepříteli ví víc, než je zdrávo - a oni po něm jdou. Musíme ho najít dřív než oni. Směr a vzdálenost k signálu ukazuje ukazatel nahoře na obrazovce.",
+			"alienbase": "Výslech zajatce nám dal polohu jejich základny: jeskyně vykopané hluboko ve skále. Sjedete šachtou dolů. Někde v hloubce je velitelské centrum s řídicím jádrem - to musí být zničeno. Podle výslechu drží v líhni zajaté lidi. Kdo z nich žije, jde domů s námi.",
+			"sabotage": "Nepřítel rozmístil v krajině tři majáky, kterými navádí své lodě. Dokud stojí, budou přicházet posily. Najděte je, zničte všechny tři a okamžitě se stáhněte.",
+			"base": "Poplach! Nepřítel přistál přímo nad námi a vyřadil pojistky, svítí jen nouzové osvětlení. Pronikají dovnitř hangárem a šachtou výtahu, ve vlnách. Ústup není kam. Držte chodby, kryjte se navzájem a zničte každého, kdo projde." if Net.mission_params.has("base") else "Poplach! Nepřítel přistál u základny v rokli. Kondor zůstává na ploše, evakuace nebude. Útočí ve vlnách od okraje rokle. Zaujměte obranu a zničte každého, kdo se přiblíží.",
+			"radar": "Spojenecká radarová stanice přestala vysílat. U areálu přistálo UFO a jeho posádka vyřadila proud. Areál napájejí tři rozvodny, každá svou část. Obnovte proud ve všech třech a pak zapněte radar z pultu v domku pod věží. Bez radaru je nebe nad celou oblastí slepé.",
+			"pilot": "Náš Sokol byl sestřelen. Pilot se katapultoval, ale vysílačku nemá - maják zůstal ve vraku. Je zraněný a nejspíš se ukryl nedaleko místa pádu. Nepřítel ho hledá také. Najděte ho dřív než oni, nikoho tam nenecháme.",
+			"quarantine": "Armáda uzavřela městečko kvůli nákaze neznámého původu. Zdroj je podle všeho v jednom z domů a musí být zničen. Zdravé obyvatele evakuujte Kondorem. Pozor: ne každý, kdo vypadá zdravě, zdravý je.",
+			"bug": "Neporušená loď přistála a posádka je venku. Tentokrát ji nezničíme - chceme vědět, kam poletí. Technici připravili štěnici, která se přichytí na trup. Připevněte ji tak, aby si vás nikdo nevšiml. Jakmile vás odhalí, loď odstartuje a příležitost je pryč.",
+			"convoy": "Vojenský konvoj s nákladem pro Projekt X zastavil nepřítel na silnici. Čelo kolony hoří, o řidičích nemáme zprávy. Pro náklad je na cestě vrtulník. Do jeho příletu náklad udržte za každou cenu.",
+			"recovery": "Tady padl náš tým. Těla leží tam, kde boj skončil, a s nimi jejich výstroj. Nepřítel odsud neodešel celý a počítá s tím, že se vrátíme. Pro padlé jdeme my. Postupujte opatrně a nikoho dalšího neztraťte.",
+			"terror": "Nepřítel napadl městečko, spojení s místními je přerušené. Musíme najít a zachránit co nejvíc civilistů. Každého vetřelce, kterého najdete, zneškodněte.",
 		}
 		var terr: String = {"snow": "\nTerén: sníh.", "desert": "\nTerén: poušť.", "dry": "\nTerén: vyprahlá step.", "tropic": "\nTerén: tropy."}.get(mp.get("terrain", ""), "")
 		var task := "ÚKOL: zneškodnit posádku a vrátit se do Kondoru.\nOmráčení vetřelci mají pro výzkum velkou cenu. Co vetřelci upustí, posbíráme při odletu."
 		match String(mp.get("type", "")):
 			"mars": task = "ÚKOL: zničit tři pylony štítu a Velký mozek. Návrat není."
 			"rescue": task = "ÚKOL: najít a přivést do Kondoru živého - ostatní vetřelci jsou až na druhém místě (F u něj = půjde za tebou)."
-			"sabotage": task = "ÚKOL: zničit všechny tři majáky a vrátit se do Kondoru."
+			"sabotage": task = "ÚKOL: zničit všechny tři majáky (drž F 3 s u majáku, nálož bouchne za 8 sekund) a vrátit se do Kondoru."
+			"terror": task = "ÚKOL: zachránit co nejvíc civilistů (F u vyděšeného civilisty = půjde za tebou do Kondoru) a zneškodnit všechny vetřelce."
 			"radar": task = "ÚKOL: obnovit proud ve třech rozvodnách (drž F 3 s u skříně) a pak v domku pod věží zapnout radar. Posádka lodi je rozlezlá po areálu."
 			"alienbase": task = "ÚKOL: najít velitelské centrum, zničit řídicí jádro (výbuch!) a vrátit se k šachtě. Zajatce z líhně vezměte s sebou (F u nich)."
 			"pilot": task = "ÚKOL: najít pilota a přivést ho do Kondoru živého (F u něj = půjde za tebou). Začněte u vraku."
@@ -1441,6 +1483,14 @@ func _crew(count: int, rng: RandomNumberGenerator) -> Array:
 			out.append("ohnivec")
 	while out.size() < count:
 		out.append(g["soldier"])
+	if gid == "bijci":
+		# (2026-11-30, Ari: „typ bijce se zbraní zblízka, co prostě běží na tělo") - every third
+		# Bijec of the ship is a Drtič: no gun, it charges and beats
+		var nd := 0
+		for i in out.size():
+			if out[i] == "bijec" and rng.randf() < 0.33 and nd < 3:
+				out[i] = "drtic"
+				nd += 1
 	if Game.autotest() != "": print("[CREW] %s %s: %s" % [gid, crew_style, out])
 	crew_group = gid
 	if _crew_cap > 0:
@@ -1476,6 +1526,8 @@ func _warm_group(race: String) -> void:
 		todo.append("lihnoun")          # (hatching from a victim / a carrier)
 	if "nador" in todo or "zombie" in todo:
 		todo.append("zombie")           # (a victim rising)
+	if "bijec" in todo:
+		todo.append("drtic")            # (the Bijec's melee caste)
 	for r: String in todo:
 		_warm_race(r)
 
@@ -1524,7 +1576,7 @@ func _pl_spawn(data: Variant) -> Node:
 	var race: String = data.get("race", "grey")
 	if not started() or _warmed.is_empty():
 		_warm_group(race)      # (a client gets its first aliens only as the mission starts)
-	if race in ["lihnoun", "zombie", "ohar"]:
+	if race in ["lihnoun", "zombie", "ohar", "drtic"]:
 		a.set_script(MeleeScript)
 	elif race == "diskoll" or race == "kolos":
 		a.set_script(DroneScript)
@@ -1578,6 +1630,7 @@ func calm_civ(civ_name: String, player_name: String) -> void:
 		if not c.calm_by(p):
 			var who := multiplayer.get_remote_sender_id()
 			_say_to.rpc_id(who if who > 0 else 1, "\"Ne! Nikam nejdu, je to tam venku!\"", 2.5)
+			c._say.rpc("refuse")
 
 ## (0.72) A line meant for one soldier only (a civilian's answer, a locked door).
 @rpc("authority", "call_local", "reliable")
@@ -2142,10 +2195,11 @@ func _pl_director(delta: float) -> void:
 		var behind: Vector3 = p.global_transform.basis.z.rotated(Vector3.UP, randf_range(-1.0, 1.0))
 		var pos: Vector3 = p.global_position + behind * randf_range(10.0, 25.0) + Vector3(0, 0.5, 0)
 		var pick := ["rustle", "rustle", "creak", "creak"]
-		if _cows > 0 and t > 30.0 and randf() < 0.3:
-			pick = ["cow"]
+		var cw: Array = cow_near(60.0, p.global_position)
+		if _cows > 0 and t > 30.0 and randf() < 0.3 and not cw.is_empty():
+			pick = ["cow"]       # (2026-11-30: only a live cow on the map moos, from where it stands - no cows in a town)
 			_cows -= 1
-			pos = p.global_position + behind * 35.0
+			pos = (cw[0] as Vector3) + Vector3(0, 1.2, 0)
 		var sname: String = pick[randi() % pick.size()]
 		_ambient.rpc(sname, pos, -2.0 if sname != "distant" else 2.0)
 	# after the quiet start, now and then one of them goes hunting a lone merc
@@ -2315,6 +2369,9 @@ func _show_done(first_reinf := -1) -> void:
 	if not _done_once:
 		_done_once = true
 		_reinf_from = first_reinf
+		var me: Node = local_player()
+		if me and not me.dead and not me.downed:
+			me.say("clear", 0.9)      # (0.73) „Čisto. Prostor zajištěn.“
 	Game.play_ui(self, "ping", -6)
 	if hud:
 		hud.message("ÚKOL SPLNĚN. Enter = odletět hned, transport vás vyzvedne (k lodi se vracet nemusíte).", 8.0)
@@ -2376,7 +2433,7 @@ func _pl_explode(p: Vector3, radius: float, dmg: float, by: String, big: bool) -
 # explosives and plasma (like the old game, the ground itself stays) ------------------------------
 const BREAK_MULT := {
 	"bullet": {"wood": 1.0, "crate": 1.0, "glass": 1.0, "brick": 0.0, "metal": 0.0},
-	"melee": {"wood": 0.5, "crate": 1.0, "glass": 1.0, "brick": 0.0, "metal": 0.0},
+	"melee": {"wood": 0.5, "crate": 2.0, "glass": 1.0, "brick": 0.0, "metal": 0.0},
 	"plasma": {"wood": 2.5, "crate": 2.5, "glass": 1.0, "brick": 0.6, "metal": 0.4},
 	"explosion": {"wood": 3.0, "crate": 3.0, "glass": 1.0, "brick": 1.0, "metal": 0.7},
 	"fire": {"wood": 1.0, "crate": 1.2, "glass": 0.6, "brick": 0.0, "metal": 0.0},
@@ -3559,12 +3616,14 @@ func _loot(success: bool) -> Dictionary:
 			continue
 		# the bodies (and the living) go home on the Kondor for the laboratory
 		if a.captured:
-			out["live_" + a.race] = int(out.get("live_" + a.race, 0)) + 1
+			var lr: String = "bijec" if a.race == "drtic" else a.race
+			out["live_" + lr] = int(out.get("live_" + lr, 0)) + 1
 		elif a.dead and a.race in Campaign.WRECKS:
 			# a blown-up machine: only scraps - the Diskolls one load a mission, every Kolos its own
 			out["trosky_" + a.race] = int(out.get("trosky_" + a.race, 0)) + 1 if a.race == "kolos" else 1
 		elif a.dead and not a.seared:
-			out["corpse_" + a.race] = int(out.get("corpse_" + a.race, 0)) + 1
+			var cr: String = "bijec" if a.race == "drtic" else a.race     # (the Drtič is a Bijec on the table)
+			out["corpse_" + cr] = int(out.get("corpse_" + cr, 0)) + 1
 	# (2026-11-27) the alien guns still lying out there: the team takes most of them on the way out
 	# (the ones a soldier carries to the transport count all, see gear_lost / gear_found). Before:
 	# 60 % for every dead alien, so a gun carried home counted twice and one lying there anyway.
@@ -3799,7 +3858,7 @@ func _show_transport(me: Node, campaign: bool, q: float, pay: int, xp: int, fate
 			bodies += int(loot[k])
 		elif String(k).begins_with("live_"):
 			live += int(loot[k])
-		elif Campaign.RACE_WEAPON.values().has(k):
+		elif Campaign.RACE_WEAPON.values().has(k) or Game.ITEMS.get(k, {}).get("alien", false):
 			guns += int(loot[k])
 	var stats := [["Zabití", str(me.kills)], ["Zajatí živí", str(me.captures)],
 		["Oživil jsi", str(me.revives)], ["Zranění v týmu", "%d z %d" % [hurt, players().size()]],
@@ -4300,7 +4359,7 @@ func _work_loop(wk: Dictionary, sname: String, on: bool, db: float) -> void:
 ## per room, never more than there are places to work. Not while the base is attacked (no posts then).
 const BaseNpc := preload("res://scripts/base_npc.gd")
 func _base_people() -> void:
-	if AnimClips.get_clip("tp_npc_walk").is_empty() and not Game.autotest() in ["npcshot", "baseshot"]:
+	if AnimClips.get_clip("tp_npc_walk").is_empty() and not Game.autotest() in ["npcshot", "sitshot", "baseshot"]:
 		return       # (Ari's movements are only in the game's .pck: without them nobody walks the base)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = Net.mission_seed + 404

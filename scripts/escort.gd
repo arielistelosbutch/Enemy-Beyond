@@ -538,6 +538,11 @@ func _ufo_gone(i: int) -> void:
 # ---- network ------------------------------------------------------------------------------------
 func _net_e(delta: float) -> void:
 	_sync_t -= delta
+	if outcome != "":
+		# (2026-12-06) the fight is over: whoever has pressed on is back on the globe, and the
+		# positions sent 50x a second only gave him thousands of "Node not found: Escort" errors
+		_sync_t = 1.0
+		_sw_sync = 1.0
 	if _sync_t <= 0.0:
 		_sync_t = 0.033
 		if me_pilot and not down and not flying_transport:
@@ -626,6 +631,8 @@ func _finish() -> void:
 		return
 	_finished = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if net and not multiplayer.is_server() and Net.scene_ordered():
+		return      # (2026-12-06) the host already started the next fight/mission: its load takes over
 	Net.mission_params = {}
 	if net and not multiplayer.is_server():
 		get_tree().change_scene_to_file("res://scenes/Main.tscn")

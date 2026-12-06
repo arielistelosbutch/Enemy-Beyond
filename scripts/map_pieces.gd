@@ -410,6 +410,8 @@ static func make(mg, e: Dictionary, o: Vector3, els := []) -> Node3D:
 			n.rotation_degrees = r
 		"model":
 			var nm := String(e["n"])
+			if nm == "cow":
+				return mg.piece_cow(p, r)      # (2026-11-30) cows only on a farm, few and solid
 			if nm.begins_with("v_"):
 				n = mg._prop(nm.substr(2), p, deg_to_rad(r.y), false)
 				if not bool(e.get("volne", false)):
@@ -508,6 +510,8 @@ static func make(mg, e: Dictionary, o: Vector3, els := []) -> Node3D:
 				mg._under_ramp(sb, sh.size)
 		"point":
 			var key := String(e.get("t", "waypoints"))
+			if key == "cows":
+				return null       # (2026-11-30) where the cows are comes from the cows themselves (MapGen.piece_cow)
 			if not mg.info.has(key):
 				mg.info[key] = []
 			mg.info[key].append(p)

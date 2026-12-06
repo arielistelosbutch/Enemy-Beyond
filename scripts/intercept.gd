@@ -1273,6 +1273,8 @@ func _finish() -> void:
 		return
 	_finished = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if net and not multiplayer.is_server() and Net.scene_ordered():
+		return      # (2026-12-06) the host already started the next fight/mission: its load takes over
 	Net.mission_params = {}
 	if net and not multiplayer.is_server():
 		# a co-op pilot: back to the lobby (or the host's globe view)

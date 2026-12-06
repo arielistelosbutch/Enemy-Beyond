@@ -53,13 +53,29 @@ var _here_t := 0.0
 ## (0.72.9) Každý civilista má jeden ze Game.CIV_VOICES hlasů (z čísla a semínka mise = všude stejný)
 ## a hlášky v něm se střídají (Game.civ_line, nikdy stejná varianta dvakrát po sobě).
 var _voice := 0
+const CIV_HEARD := 3.0
+const CIV_REPEAT := 20.0
+static var _civ_heard_t := -100.0
+var _said := {}
+var _knock_said := -100000
+var _spot_t := 0.0
+var _wait_t := 0.0
 func _line(what: String) -> String:
+	if Game.callouts <= 0:
+		return ""          # (0.73) „Bez hlášek“ – zůstane jen nářek a křik
 	return Game.civ_line(what, _female, _voice)
 
 @rpc("authority", "call_local", "unreliable")
 func _say(what: String) -> void:
+	# (2026-12-06) civilisté se nepřekřikují: nejvýš jedna hláška za CIV_HEARD s ve slyšitelném okolí
+	# a stejný civilista stejnou větu zopakuje až po CIV_REPEAT s
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - _civ_heard_t < CIV_HEARD or now - float(_said.get(what, -1000.0)) < CIV_REPEAT:
+		return
 	var s := _line(what)
 	if s != "" and mission:
+		_civ_heard_t = now
+		_said[what] = now
 		Game.play_at(mission, s, global_position + Vector3(0, 1.6, 0), -2.0)
 
 func is_civilian() -> bool:
@@ -381,6 +397,18 @@ func _pl_think(delta: float) -> void:
 		return
 	var dz := _danger()
 	_fear_tick(delta, dz)
+	# (0.73) hlášky: uviděl vetřelce („Támhle! Něco tam je!“), zaostává za vojákem („Počkejte na mě!“)
+	_spot_t -= delta
+	_wait_t -= delta
+	if dz and _spot_t <= 0.0 and not hidden and not infected:
+		_spot_t = rng.randf_range(20.0, 35.0)
+		if rng.randf() < 0.6:
+			_say.rpc("spot")
+	elif not dz:
+		_spot_t = minf(_spot_t, 10.0)
+	if st == C.FOLLOW and is_instance_valid(follow) and _wait_t <= 0.0 and follow.global_position.distance_to(global_position) > 9.0:
+		_wait_t = rng.randf_range(14.0, 22.0)
+		_say.rpc("wait")
 	if vip and st == C.COWER:
 		velocity.x = 0; velocity.z = 0
 		return             # stays hidden, does not run into the dark
@@ -559,6 +587,9 @@ func _unhide() -> void:
 func knocked(i: int) -> void:
 	if dead or not hidden:
 		return
+	if _knock_said < Time.get_ticks_msec() - 8000:
+		_knock_said = Time.get_ticks_msec()
+		_say.rpc("who")          # (0.73) „Kdo je tam? Jděte pryč!“
 	get_tree().create_timer(rng.randf_range(2.5, 4.5)).timeout.connect(func():
 		if not is_instance_valid(self) or dead or not hidden or mission.finished:
 			return
@@ -582,13 +613,14 @@ func calm_by(p: Node) -> bool:
 		if dz and dz.global_position.distance_to(global_position) < 14.0:
 			terror = 1.0
 			return false            # "it is out there!" - he will not move while he can see it
+	var talked := terror >= 0.3 or hidden     # (0.73) přemluvený: „Dobře… jdu s vámi.“
 	if hidden:
 		_unhide()
 	terror = minf(terror, 0.5)
 	follow = p
 	st = C.FOLLOW
 	cowering = false
-	_say.rpc("thanks")
+	_say.rpc("agree" if talked and rng.randf() < 0.7 else "thanks")
 	return true
 
 @rpc("authority", "call_local", "reliable")
@@ -688,7 +720,8 @@ func _tells(delta: float) -> void:
 		for mi in body.find_children("*", "MeshInstance3D", true, false):
 			(mi as MeshInstance3D).material_overlay = _sick_mat if near else null
 	if me != null and me.global_position.distance_to(global_position) < 7.0 and rng.randf() < 0.03:
-		Game.play_at(mission, "groan", global_position + Vector3(0, 1.5, 0), -14.0)
+		var sick := _line("sick") if rng.randf() < 0.5 else ""     # (0.73) „Je mi zle…“
+		Game.play_at(mission, sick if sick != "" else "groan", global_position + Vector3(0, 1.5, 0), -8.0 if sick != "" else -14.0)
 
 @rpc("authority", "call_local", "reliable")
 func _rise() -> void:
