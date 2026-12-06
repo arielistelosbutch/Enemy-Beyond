@@ -303,6 +303,22 @@ static func npcshot(at: Node, p: Node) -> void:
 			n._path = PackedVector3Array()
 			n.global_position = n.posts[n._post]["pos"]
 			n._start_work()
+	if Game.cmd_arg("who", "") == "seat":
+		# (2026-12-06) a scientist at her desk: does she sit on the chair (not behind it)?
+		npcs = npcs.filter(func(n): return n.posts.any(func(q): return q["act"] == "typing"))
+		npcs = npcs.slice(0, 1)
+		for n in npcs:
+			n._busy.clear()
+			n._post = n.posts.find(n.posts.filter(func(q): return q["act"] == "typing")[0])
+			n._work_t = 99.0
+			n._path = PackedVector3Array()
+			n.global_position = n.posts[n._post]["pos"]
+			n._start_work()
+		await at.get_tree().create_timer(2.0).timeout
+		for n in npcs:
+			var hips: Vector3 = n._sk.to_global(n._sk.get_bone_global_pose(n._sk.find_bone("hips")).origin) if n._sk.find_bone("hips") >= 0 else n.global_position
+			var post: Vector3 = n.posts[n._post]["pos"]
+			at.out("RESULT npcseat clip %s hips_off %.2f hips_y %.2f" % [n._clip_id, Vector2(hips.x - post.x, hips.z - post.z).length(), hips.y - post.y])
 	for n in npcs:
 		await at.get_tree().create_timer(1.5).timeout
 		var fwd := Vector3(-sin(n.rotation.y), 0, -cos(n.rotation.y))
@@ -321,6 +337,97 @@ static func npcshot(at: Node, p: Node) -> void:
 		if n.global_position.distance_to(start[n]) > 1.0:
 			moved += 1
 	at.out("RESULT npc moved %d of %d" % [moved, npcs.size()])
+	at.get_tree().quit()
+
+## --autotest=sitshot (2026-12-06, Ari: the scientist sat in the chair's back, legs through the seat):
+## every typing post at a desk - where the hips, the knees and the hands of a seated scientist end up
+## against the chair's seat and the keyboard. RESULT sitshot posts N bad K (bad = hips off the seat
+## centre > 0.12 m, seat height off > 0.08 m, a hand > 0.2 m from the keyboard, not facing the desk).
+## Pictures user://sit_<n>.png from the side and the front (xvfb).
+static func sitshot(at: Node, p: Node) -> void:
+	at._skip_brief()
+	if p == null or at.step > 0 or not at.m().started():
+		return
+	at.step = 1
+	var m: Node = at.m()
+	var seats: Array = m.map.get("desk_seats", [])
+	var npcs := []
+	for c in m.get_children():
+		if c.get_script() == m.BaseNpc and c.role == "sci":
+			npcs.append(c)
+	var posts := []
+	for n in npcs:
+		for i in n.posts.size():
+			if n.posts[i]["act"] == "typing" and not posts.any(func(q): return q[0].posts == n.posts and q[1] == i):
+				posts.append([n, i])
+	p.body.visible = false
+	m.hud.visible = false
+	var cam := Camera3D.new()
+	m.add_child(cam)
+	cam.fov = 55.0
+	cam.current = true
+	var bad := 0
+	var k := 0
+	for pi in posts:
+		var n: Node = pi[0]
+		for o in npcs:
+			if o != n and o.posts == n.posts:
+				o.visible = false
+				o.set_process(false)
+		# he walks over from another place in the room, as in the game (not put there)
+		n._busy.clear()
+		var from := 0 if pi[1] != 0 else 1
+		n._post = from
+		n._path = PackedVector3Array()
+		n.global_position = n.posts[from]["pos"]
+		n.rotation.y = float(n.posts[from]["yaw"])
+		await at.get_tree().process_frame
+		n._busy.clear()
+		n._go_to(pi[1])
+		var tw := 0.0
+		while not n._path.is_empty() and tw < 30.0:
+			await at.get_tree().process_frame
+			tw += at.get_process_delta_time()
+		n._work_t = 99.0
+		var post_p: Vector3 = n.posts[pi[1]]["pos"]
+		at.out("[SIT] %d walked %.1f s, stands %.2f m from the post" % [k, tw, Vector2(n.global_position.x - post_p.x, n.global_position.z - post_p.z).length()])
+		await at.get_tree().create_timer(1.6).timeout
+		var sk: Skeleton3D = n._sk
+		var bp := func(b: String) -> Vector3: return sk.global_transform * sk.get_bone_global_pose(sk.find_bone(b)).origin
+		var hips: Vector3 = bp.call("hips")
+		var seat := {}
+		var best := 99.0
+		for s in seats:
+			var d := Vector2(s["chair"].x - hips.x, s["chair"].z - hips.z).length()
+			if d < best:
+				best = d
+				seat = s
+		var kb: Vector3 = seat.get("kb", Vector3.ZERO)
+		var hl: Vector3 = bp.call("hand.L")
+		var hr: Vector3 = bp.call("hand.R")
+		var fwd := Vector3(-sin(n.rotation.y), 0, -cos(n.rotation.y))
+		var face: float = fwd.dot(seat.get("look", Vector3.ZERO))
+		var off: float = Vector2(hips.x - seat["chair"].x, hips.z - seat["chair"].z).length()
+		var dh: float = hips.y - (seat["chair"].y + 0.525)
+		var hand: float = maxf(hl.distance_to(kb), hr.distance_to(kb))
+		var knee: float = maxf(bp.call("shin.L").y, bp.call("shin.R").y)
+		var ok := off < 0.12 and absf(dh - 0.08) < 0.08 and hand < 0.25 and face > 0.95
+		if not ok:
+			bad += 1
+		at.out("[SIT] %d hips_off %.2f hips_above_seat %.2f hands_to_kb %.2f (L %.2f R %.2f) knee_y %.2f face %.2f %s" % [k, off, dh, hand, hl.distance_to(kb), hr.distance_to(kb), knee, face, "ok" if ok else "BAD"])
+		var lk: Vector3 = seat["look"]
+		var rt := lk.cross(Vector3.UP)
+		var loc := func(v: Vector3, o: Vector3) -> String: return "(fwd %.2f right %.2f up %.2f)" % [(v - o).dot(lk), (v - o).dot(rt), v.y - o.y]
+		at.out("[SIT] %d hips-chair %s node-chair %s handL-kb %s handR-kb %s" % [k, loc.call(hips, seat["chair"]), loc.call(n.global_position, seat["chair"]), loc.call(hl, kb), loc.call(hr, kb)])
+		var side := fwd.cross(Vector3.UP)
+		for v in [["side", side * 1.8 + Vector3(0, 1.3, 0)], ["back", -fwd * 1.3 + side * 0.6 + Vector3(0, 1.7, 0)]]:
+			cam.global_position = hips + v[1]
+			cam.look_at(hips + fwd * 0.3 + Vector3(0, 0.1, 0), Vector3.UP)
+			await at.get_tree().process_frame
+			await at.get_tree().process_frame
+			shot(at, "sit_%d_%s" % [k, v[0]])
+		k += 1
+	at.out("RESULT sitshot posts %d bad %d" % [posts.size(), bad])
 	at.get_tree().quit()
 
 ## --autotest=baseshot (0.69, Ari's glitches at the base): the building site (builders = technicians with

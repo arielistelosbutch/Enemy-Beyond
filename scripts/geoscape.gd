@@ -434,8 +434,19 @@ func _process(delta: float) -> void:
 				_speed_before = was
 		_events_from_log(mark, false)
 	if Campaign.viewer:
-		# the host's clock runs on between his packets (each packet sets it right again)
-		Campaign.data["day"] = float(Campaign.data["day"]) + Net.geo_speed * delta
+		# the host's clock runs on between his packets. (2026-12-06) Not set by each packet any
+		# more: the day runs at the host's speed and creeps towards his clock, never back while
+		# it runs - the night line, the crafts and the panel used to jump back and forth.
+		var cur := float(Campaign.data["day"])
+		var est := Net.geo_day_now()
+		var nd := cur + Net.geo_speed * delta + (est - cur) * minf(1.0, delta * 1.5)
+		if absf(est - cur) > Net.GEO_SNAP:
+			nd = est
+		elif nd < cur and Net.geo_speed > 0.0:
+			nd = cur
+		elif Net.geo_speed <= 0.0:
+			nd = lerpf(cur, est, minf(1.0, delta * 2.0))
+		Campaign.data["day"] = nd
 	elif Net.is_online():
 		_live_t -= delta
 		if _live_t <= 0.0:
@@ -2533,6 +2544,55 @@ func _autotest() -> void:
 		return
 	if Game.autotest() == "geolivehost":
 		await get_tree().create_timer(14.0).timeout
+		get_tree().quit()
+		return
+	if Game.autotest() == "geodiagclient":
+		# (2026-12-06, Ari: "pořád problikává glóbus") the client's globe frame by frame: the day must
+		# never go back (the night line, crafts and panel jumped), no markers made again, no flipping
+		while Campaign.crafts().is_empty():
+			await get_tree().create_timer(0.2).timeout
+		var lastday := float(Campaign.data["day"])
+		var back := 0
+		var maxback := 0.0
+		var made := markers.size()
+		var ids0 := markers.keys()
+		var frames := 0
+		var lastvis := {}
+		var vflip := 0
+		var lastss := Vector2.ZERO
+		var ssjump := 0
+		var lastpos := {}
+		var posjump := 0
+		var t0 := Time.get_ticks_msec()
+		var shot := 0
+		while Time.get_ticks_msec() - t0 < 10000:
+			await get_tree().process_frame
+			frames += 1
+			var d := float(Campaign.data["day"])
+			if d < lastday - 2e-5:        # (2 s of game time: a visible step back)
+				back += 1
+				maxback = maxf(maxback, lastday - d)
+			lastday = d
+			for id in markers:
+				if not lastpos.has(id):
+					made += 0 if id in ids0 else 1
+				var p: Vector3 = markers[id].position
+				if lastpos.has(id) and p.distance_to(lastpos[id]) > 0.02:
+					posjump += 1
+				lastpos[id] = p
+			var ss := Campaign.subsolar()
+			if lastss != Vector2.ZERO and ss.distance_to(lastss) > 1.0:
+				ssjump += 1
+			lastss = ss
+			for nd in [_side_panel, report_box, view]:
+				if nd and lastvis.has(nd) and lastvis[nd] != nd.visible:
+					vflip += 1
+				if nd:
+					lastvis[nd] = nd.visible
+			if Game.cmd_arg("shots", "") != "" and frames % 6 == 0 and shot < 40:
+				get_viewport().get_texture().get_image().save_png("user://gl_%02d.png" % shot)
+				shot += 1
+		print("RESULT geodiag frames %d dayback %d maxback %.6f newmarkers %d posjump %d sunjump %d visflip %d" % [frames, back, maxback, made, posjump, ssjump, vflip])
 		get_tree().quit()
 		return
 	if Game.autotest() == "geoliveclient":

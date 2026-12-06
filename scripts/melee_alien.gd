@@ -491,6 +491,9 @@ var _charging := false
 var _charge_prey: Node = null
 @rpc("authority", "call_local", "reliable")
 func _charge_fx() -> void:
+	if race == "drtic":
+		Game.play_at(mission, "bijec_warcry", global_position + Vector3.UP * 1.6, 3)   # (the Bijec's own roar, it runs at you)
+		return
 	Game.play_at(mission, "ohar_charge" if race == "ohar" else ("lihnoun_charge" if race == "lihnoun" else "hiss"), global_position + Vector3.UP, 4 if race == "ohar" else 2)
 
 ## The Ohař's roar as it breaks cover: the green ones freeze for a moment (bravery and missions help).
@@ -587,7 +590,7 @@ func _hunt(delta: float) -> void:
 		# creep in low and quiet - then, close enough, the mad dash
 		if not _charging and (d > float(pc[0]) or (AS.melee_hold(self) and d > float(pc[0]) * 0.45)):
 			spd = walk_spd * 1.15
-			lurking = true
+			lurking = race != "drtic"     # (the Drtič does not creep: it walks in heavy and upright)
 			if AS.melee_hold(self) and global_position.distance_to(_slot) > 4.0:
 				spd = run_spd * 0.75      # (going round to its place: quick, low)
 		else:
@@ -595,8 +598,9 @@ func _hunt(delta: float) -> void:
 				_charging = true
 				_leapt = false
 				_charge_fx.rpc()
-				if race == "ohar":
-					_roar_scare()
+				if race == "ohar" or race == "drtic":
+					if race == "ohar":
+						_roar_scare()
 					if anim and anim.has_animation("roar"):
 						_howl_t = HOWL_TIME
 						_howl_fx.rpc()

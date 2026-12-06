@@ -182,6 +182,7 @@ func close() -> void:
 	if multiplayer.multiplayer_peer and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer):
 		multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	scene_cmd = ""
 	roster = {}
 	mission_roster = {}
 	wallets = {}
@@ -348,9 +349,33 @@ func _start(s: int, diff := "normal", params := {}, ff := true) -> void:
 		Game.mission_out(true)      # (0.57) until the mission's end: a crash on the way counts as missing
 	mission_started.emit()
 	if String(params.get("type", "")) == "home":
-		Game.load_scene("res://scenes/Mission.tscn", "Výtah do základny", true)
+		_scene_cmd("res://scenes/Mission.tscn", "Výtah do základny", true)
 	else:
-		Game.load_scene("res://scenes/Mission.tscn")
+		_scene_cmd("res://scenes/Mission.tscn")
+
+## (2026-12-06, Ari: "hostitel byl už v boji se stíhačkou a my byli na globusu pořád") the scene the host
+## has just sent everybody into. Until it is loaded no local way back (the end of the last air fight
+## with its crash camera, the menu, the globe) may take its place: the old fight's _finish used to wipe
+## the new params and change to Main after the host's start had arrived, and the client stayed behind.
+var scene_cmd := ""
+var scene_cmd_ms := 0
+func _scene_cmd(path: String, what := "", short := false) -> void:
+	scene_cmd = path
+	scene_cmd_ms = Time.get_ticks_msec()
+	Game.load_scene(path, what, short)
+
+## Is a scene ordered by the host still on its way here? (a stale order counts 60 s at most)
+func scene_ordered() -> bool:
+	if Game.cmd_arg("noorder", "0") == "1":
+		return false
+	if scene_cmd != "" and Time.get_ticks_msec() - scene_cmd_ms > 60000:
+		scene_cmd = ""
+	return scene_cmd != ""
+
+func race_result(want: String) -> void:
+	var sc := get_tree().current_scene
+	print("RESULT escrace want %s scene %s loads %s" % [want, sc.name if sc else "-", ",".join(Game.loads_done)])
+	get_tree().quit()
 
 ## Host: everybody into the air fight (pilots fly, the rest watch from the host's wing).
 func start_intercept(params: Dictionary) -> void:
@@ -361,7 +386,7 @@ func start_intercept(params: Dictionary) -> void:
 func _start_intercept(params: Dictionary) -> void:
 	_ready_reset()
 	mission_params = params
-	Game.load_scene("res://scenes/Intercept.tscn")
+	_scene_cmd("res://scenes/Intercept.tscn")
 
 ## Host: everybody into the escort fight (the transport was jumped on the way).
 func start_escort(params: Dictionary) -> void:
@@ -373,7 +398,7 @@ func _start_escort(params: Dictionary) -> void:
 	_ready_reset()
 	mission_params = params
 	# (2026-11-29) the space battle before Mars is an escort in its own scene
-	Game.load_scene(String(params.get("scene", "res://scenes/Escort.tscn")))
+	_scene_cmd(String(params.get("scene", "res://scenes/Escort.tscn")))
 
 ## Down into the base alone (own copy, offline branch) while the others stay on the globe.
 ## (0.7x, Ari: "z glóbu, aby kluci mohli ven i dovnitř, mezitím co budou čekat") the host too: the
@@ -406,7 +431,8 @@ func after_mission() -> void:
 			close()
 		Game.load_scene("res://scenes/Geoscape.tscn")
 	elif is_online() and not multiplayer.is_server():
-		get_tree().change_scene_to_file("res://scenes/Main.tscn")
+		if not scene_ordered():       # the host already sent us on (next fight / mission)
+			get_tree().change_scene_to_file("res://scenes/Main.tscn")
 	else:
 		close()
 		if Game.autotest() == "":
@@ -510,8 +536,9 @@ func _req_mini(kind: String, quality: float) -> void:
 		out = Campaign.mini_work(kind, quality, m)
 	var txt := String(out["txt"])
 	if txt == "":
-		txt = "Dnes už jsi pomohl dost." if Campaign.active and Campaign.overtime_room(kind) > 0.005 \
-			else "Teď tu není na čem pracovat (nebo už je polovina projektu hotová navíc)."
+		txt = Campaign.mini_why(kind, m) if Campaign.active and not m.is_empty() else ""
+		if txt == "":
+			txt = "Teď tu není na čem pracovat."
 	elif String(out["find"]) != "":
 		txt += "  " + String(out["find"])
 	if from == 1:
@@ -638,9 +665,9 @@ func claim_names(item: String) -> String:
 func _wallets(w: Dictionary) -> void:
 	wallets = w
 	var me := my_id()
-	if not multiplayer.is_server() and wallets.has(me):
+	if not multiplayer.is_server() and wallets.has(me) and int(Game.merc.get("money", 0)) != int(wallets[me]):
 		Game.merc["money"] = int(wallets[me])
-		Game.save_merc()
+		Game.save_merc()        # (only when it changed: this came every 2 s, and a disk write each time)
 	stock_changed.emit()
 	wallets_changed.emit()
 
@@ -658,15 +685,42 @@ func send_geo_live(spd: float) -> void:
 func _geo_live(d: Dictionary) -> void:
 	if not Campaign.viewer:
 		return
-	for k in ["day", "missions", "flights", "crafts"]:
+	for k in ["missions", "flights", "crafts"]:
 		Campaign.data[k] = d[k]
 	geo_speed = float(d.get("speed", 0.0))
+	_geo_heard(float(d["day"]))
+
+## (2026-12-06, Ari: "pořád problikává glóbus") the host's clock as the client last heard it.
+## The client's globe does not jump to each packet any more (the packets come late and out of
+## step with the snapshots, and in his base the host moves the clock a whole second at a time):
+## geoscape runs its own day towards this estimate and never back while the host's clock runs.
+var geo_day := -1.0           # the host's day in the last packet
+var geo_rx := 0               # when it came (msec)
+const GEO_SNAP := 0.05        # further than this (over an hour): just jump
+
+func _geo_heard(day: float) -> void:
+	geo_day = day
+	geo_rx = Time.get_ticks_msec()
+	var cur := float(Campaign.data.get("day", -1.0))
+	if cur < 0.0 or absf(cur - day) > GEO_SNAP:
+		Campaign.data["day"] = day
+
+## The host's day now (his last packet run on at his speed).
+func geo_day_now() -> float:
+	if geo_day < 0.0:
+		return float(Campaign.data.get("day", 0.0))
+	return geo_day + geo_speed * float(Time.get_ticks_msec() - geo_rx) / 1000.0
 
 ## Clients: a read-only copy of the host's campaign (globe, base, research, armory).
 @rpc("authority", "reliable")
 func _base_snapshot(d: Dictionary) -> void:
+	var was_viewer := Campaign.viewer
+	var my_day := float(Campaign.data.get("day", -1.0))
 	Campaign.data = d
 	Campaign.viewer = true
+	if was_viewer and my_day >= 0.0:
+		Campaign.data["day"] = my_day      # (the clock goes on smoothly: _geo_heard sets it right)
+	_geo_heard(float(d.get("day", 0.0)))
 	if d.has("difficulty"):
 		Game.difficulty = String(d["difficulty"])     # the host's campaign decides
 	# days passed on the host's globe: our wounds heal - tell him when we are fit again

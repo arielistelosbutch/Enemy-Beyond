@@ -19,6 +19,7 @@ const ACTS := {
 	"talk": ["tp_npc_talk", "tp_npc_listen", "tp_npc_nod", "tp_npc_yes"],
 }
 const HAT_AT := Vector3(0, 0.16, 0.0)  # the hard hat's rim from the head bone (rest pose, model space)
+const SEATED := ["tp_npc_typing"]   # sitting movements: the hips stay put on the chair (root moves only up/down)
 const BOARD_ACTS := ["write", "confused", "talk"]      # the clipboard stays in his hand for these (and walking)
 
 var role := "sci"
@@ -177,6 +178,15 @@ func _pick_post(first := false) -> void:
 	_post = free[_rng.randi() % free.size()]
 	_busy[_post] = self
 	if not first:
+		_go_to(_post)
+
+## Walk over to post i (the path from the navigation, its last point is the post itself).
+func _go_to(i: int) -> void:
+	if _post >= 0 and _post != i:
+		_busy.erase(_post)
+	_post = i
+	_busy[_post] = self
+	if true:
 		var to: Vector3 = posts[_post]["pos"]
 		_path = PackedVector3Array()
 		var nm := get_world_3d().navigation_map if is_inside_tree() else RID()
@@ -184,12 +194,16 @@ func _pick_post(first := false) -> void:
 			_path = NavigationServer3D.map_get_path(nm, global_position, to, true)
 		if _path.is_empty():
 			_path = PackedVector3Array([to])
+		elif Vector2(_path[-1].x - to.x, _path[-1].z - to.z).length() > 0.03:
+			_path.append(to)    # (the navigation ends short of a seat: the chair cuts it out; the last step is his own)
 		_play(_walk_id if _board == null or _rng.randf() < 0.5 else "tp_npc_walk_formal")
 
 func _start_work() -> void:
 	var act := String(posts[_post]["act"])
 	var list: Array = ACTS.get(act, ["tp_npc_idle"])
 	_play(list[_rng.randi() % list.size()])
+	if _clip_id in SEATED:
+		rotation.y = float(posts[_post]["yaw"])   # (sits straight down facing the desk, not turning in the chair)
 	_work_t = _rng.randf_range(9.0, 24.0) if act != "typing" else _rng.randf_range(18.0, 40.0)
 	if _board:
 		_board.visible = act in BOARD_ACTS
@@ -252,4 +266,7 @@ func _pose(delta: float) -> void:
 		var ri := _sk.find_bone("root")
 		if ri >= 0:
 			var v := AnimClips.sample(_clip, "root@pos", t)
-			_sk.set_bone_pose_position(ri, _sk.get_bone_rest(ri).origin + Vector3(float(v[0]), float(v[1]), float(v[2])))
+			var off := Vector3(float(v[0]), float(v[1]), float(v[2]))
+			if _clip_id in SEATED:
+				off = Vector3(0, off.y, 0)   # (the afk sitting clip slides the body back and forth on the seat)
+			_sk.set_bone_pose_position(ri, _sk.get_bone_rest(ri).origin + off)

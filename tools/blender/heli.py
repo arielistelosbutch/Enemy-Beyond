@@ -8,6 +8,7 @@ Run: python3 heli.py OUTDIR [--gallery out.png]"""
 import sys, os, math
 sys.path.insert(0, os.path.dirname(__file__))
 from kit import *
+from side_door import wall, frame, door, in_door, Y0, Y1
 
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--") and not a.endswith(".png")]
 OUTDIR = ARGS[0] if ARGS else "."
@@ -57,46 +58,52 @@ def heli():
     stencil = mat2("CapStencil", (0.7, 0.7, 0.62), 0.8)
     rubber = mat2("CapTyre", (0.03, 0.03, 0.03), 0.95)
     exhaust = mat2("CapSoot", (0.06, 0.05, 0.045), 0.9, 0.3)
+    M = dict(hull=hull, dark=hull2, steel=steel, warn=hazard, black=black, inner=inner, glass=glass, redl=redl, stencil=stencil)
     p = []
     L = 8.0
     # ---- hull: side walls, rounded upper and lower edges, sponsons --------------------------------------------------
     for x in (1, -1):
-        p.append(bx(hull, (1.72 * x, 0, 1.5), (0.25, L, 2.3), 0.03))
+        p += wall(hull, x, 1.72, 0.25, 0.35, 2.65)                                              # side wall (door gap, 2026-12-06)
         p.append(bx(hull, (1.55 * x, 0, 2.82), (0.55, L, 0.25), 0.03, rot=(0, 0.6 * x, 0)))   # rounded shoulder
         p.append(bx(hull, (1.33 * x, 0, 3.08), (0.45, L, 0.2), 0.03, rot=(0, 0.25 * x, 0)))
-        p.append(bx(hull2, (1.62 * x, 0, 0.25), (0.5, L, 0.3), 0.03, rot=(0, -0.5 * x, 0)))
+        for a, c in ((-4.0, Y0 - 0.02), (Y1 + 0.02, 4.0)):
+            p.append(bx(hull2, (1.62 * x, (a + c) / 2, 0.25), (0.5, c - a, 0.3), 0.03, rot=(0, -0.5 * x, 0)))
         # the fuel sponson: a long rounded pod along the lower hull
-        p.append(loft(hull, [(3.3, 1.98 * x, 0.6, 0.12, 0.3), (2.9, 2.0 * x, 0.6, 0.3, 0.42), (-2.3, 2.0 * x, 0.6, 0.32, 0.44),
+        p.append(loft(hull, [(2.25, 1.98 * x, 0.6, 0.12, 0.3), (1.85, 2.0 * x, 0.6, 0.3, 0.42), (-2.3, 2.0 * x, 0.6, 0.32, 0.44),
                              (-2.9, 1.98 * x, 0.6, 0.2, 0.36), (-3.2, 1.95 * x, 0.6, 0.08, 0.2)], verts=16))
-        p.append(box(hull2, (2.3 * x, 0.2, 0.62), (0.012, 5.0, 0.03)))
+        p.append(box(hull2, (2.3 * x, -0.2, 0.62), (0.012, 4.0, 0.03)))
         p.append(bx(panel, (2.28 * x, 0.8, 0.75), (0.03, 0.4, 0.2), 0.01))                    # fuel filler
         # panel seams, rivets
         for k in range(8):
-            p.append(box(hull2, (1.85 * x, -3.6 + k * 1.03, 1.55), (0.012, 0.025, 2.1)))
+            if not in_door(-3.6 + k * 1.03, 0.12):
+                p.append(box(hull2, (1.85 * x, -3.6 + k * 1.03, 1.55), (0.012, 0.025, 2.1)))
         for z in (0.95, 2.45):
-            p.append(box(hull2, (1.85 * x, 0, z), (0.012, L - 0.1, 0.025)))
+            if z < 2.2:
+                for a, c in ((-3.95, Y0 - 0.2), (Y1 + 0.08, 3.95)):
+                    p.append(box(hull2, (1.85 * x, (a + c) / 2, z), (0.012, c - a, 0.025)))
+            else:
+                p.append(box(hull2, (1.85 * x, 0, z), (0.012, L - 0.1, 0.025)))
             for k in range(24):
-                p.append(screw(steel, (1.855 * x, -3.8 + k * 0.33, z + 0.06), 0.012))
+                y = -3.8 + k * 0.33
+                if z > 2.2 or not in_door(y, 0.2):
+                    p.append(screw(steel, (1.855 * x, y, z + 0.06), 0.012))
         # round portholes with rubber rims
         for i in range(4):
-            y = -2.4 + i * 1.5
+            y = -2.6 + i * 1.45
             p.append(disc(black, (1.86 * x, y, 1.9), 0.37, 0.04, 'x', verts=20))
             p.append(disc(glass, (1.875 * x, y, 1.9), 0.3, 0.04, 'x', verts=20))
             p.append(torus(hull2, (1.88 * x, y, 1.9), 0.33, 0.03, rot=(0, PI2, 0), seg=20))
-        # crew door with a slide rail, a step
-        p.append(bx(panel, (1.86 * x, 3.35, 1.35), (0.04, 0.9, 1.9), 0.02))
-        p.append(bx(glass, (1.885 * x, 3.35, 1.95), (0.02, 0.5, 0.42), 0.01))
-        p.append(box(steel, (1.9 * x, 2.6, 2.4), (0.03, 2.0, 0.04)))
-        p.append(bx(steel, (1.98 * x, 3.35, 0.25), (0.2, 0.6, 0.04), 0.01))
+        # crew door (2026-12-06: a real sliding door; the leaf is SideDoorL/R, exported apart)
+        p += frame(x, M)
         p.append(box(hazard, (1.865 * x, 1.6, 2.6), (0.01, 1.2, 0.12)))
         for k in range(3):
             p.append(box(stencil, (1.865 * x, -0.5 + k * 0.17, 0.75), (0.01, 0.11, 0.24)))
         # wheels: two front on short struts, two rear on the sponsons
-        for y in (2.6, -2.4):
+        for y in (2.0, -2.4):
             p.append(tb(steel, (1.9 * x, y, 0.4), (1.9 * x, y, 0.2), 0.06, 8))
             p.append(disc(rubber, (1.9 * x, y, 0.05), 0.3, 0.24, 'x', verts=18, b=0.04))
             p.append(disc(steel, (1.9 * x + 0.12 * x, y, 0.05), 0.15, 0.02, 'x', verts=12))
-        p.append(box(grn if x == 1 else red, (2.22 * x, 3.3, 1.2), (0.05, 0.12, 0.08)))
+        p.append(box(grn if x == 1 else red, (1.87 * x, 1.75, 2.58), (0.05, 0.12, 0.08)))
     p.append(bx(hull, (0, 0, 3.12), (2.1, L, 0.25), 0.04))                                      # roof
     # ---- the cabin inside ------------------------------------------------------------------------------------------
     p.append(bx(floor, (0, 0, 0.1), (3.2, L, 0.2), 0.02))
@@ -105,17 +112,18 @@ def heli():
     for k in range(9):
         y = -3.9 + k * 0.975
         for x in (1, -1):
-            p.append(bx(inner, (1.55 * x, y, 1.45), (0.1, 0.09, 2.5), 0.015))
+            if not in_door(y, 0.08):
+                p.append(bx(inner, (1.55 * x, y, 1.45), (0.1, 0.09, 2.5), 0.015))
         p.append(bx(inner, (0, y, 2.71), (3.0, 0.09, 0.1), 0.015))
     for x in (1, -1):
-        p.append(box(inner, (1.585 * x, 0, 1.45), (0.01, L - 0.1, 2.5)))
+        p += wall(inner, x, 1.585, 0.01, 0.2, 2.7, -3.95, 3.95, b=0.0)
         p.append(box(inner, (0, 0, 2.77), (3.1, L - 0.1, 0.01)))
         # canvas troop seats on a tube frame
-        p.append(tb(steel, (1.15 * x, -3.4, 0.48), (1.15 * x, 2.8, 0.48), 0.02, 6))
-        p.append(tb(steel, (1.48 * x, -3.4, 1.25), (1.48 * x, 2.8, 1.25), 0.02, 6))
-        p.append(bx(seat, (1.32 * x, -0.3, 0.48), (0.36, 6.2, 0.03), 0.01))
-        p.append(bx(seat, (1.5 * x, -0.3, 0.86), (0.03, 6.2, 0.75), 0.01))
-        for k in range(9):
+        p.append(tb(steel, (1.15 * x, -3.4, 0.48), (1.15 * x, 2.25, 0.48), 0.02, 6))
+        p.append(tb(steel, (1.48 * x, -3.4, 1.25), (1.48 * x, 2.25, 1.25), 0.02, 6))
+        p.append(bx(seat, (1.32 * x, -0.575, 0.48), (0.36, 5.65, 0.03), 0.01))
+        p.append(bx(seat, (1.5 * x, -0.575, 0.86), (0.03, 5.65, 0.75), 0.01))
+        for k in range(8):
             y = -3.2 + k * 0.75
             p.append(tb(steel, (1.15 * x, y, 0.48), (1.15 * x, y, 0.2), 0.016, 6))
             p.append(box(strap, (1.47 * x, y, 0.86), (0.012, 0.05, 0.76)))
@@ -187,7 +195,8 @@ def heli():
     body = join(p, "Cap")
     rf = rotor(blade, hull2, steel, "RotorF", (0, 4.6, 4.2), 0.0)
     rr = rotor(blade, hull2, steel, "RotorR", (0, -3.2, 5.5), math.pi / 3)
-    export_glb(os.path.join(OUTDIR, "heli.glb"), [body, rf, rr])
+    doors = [door(1, M, "SideDoorR"), door(-1, M, "SideDoorL")]
+    export_glb(os.path.join(OUTDIR, "heli.glb"), [body] + doors + [rf, rr])
 
 heli()
 print("built heli")

@@ -86,6 +86,71 @@ static func stress(at: Node, p: Node) -> void:
 	at.out("RESULT wreckstress lit %d cars %d gone %d fires %d klid %.1f ms (99 %% %.0f, max %.0f) pozar %.1f ms (99 %% %.0f, max %.0f) vybuchy %.1f ms (99 %% %.0f, max %.0f)" % [lit, cars, gone, m.fires.size(), calm[0], calm[1], calm[2], fire[0], fire[1], fire[2], boom[0], boom[1], boom[2]])
 	at.get_tree().quit()
 
+## --haycow=1 (2026-12-06, Ari: „zapálit a nechat hořet balíky sena“, „zabíjetelnost kraviček“):
+##  1) balík sena puškou (skutečné výstřely) chytne po pár ranách, 2) jiný balík laserem hned,
+##  3) dohoření (zkrácené) = černá hromádka nižší než balík, 4) živá kráva puškou padne na bok,
+##  přestane bučet (map cows_alive), zbytek mapy beze změny.
+## RESULT haycow hay H cows C hay_rifle .. shots N hay_laser .. hay_ash .. cow_dead .. cow_lying .. moo_gone ..
+static func haycow(at: Node, p: Node) -> void:
+	var m: Node = at.m()
+	var W: Node = m.wreck
+	var hay := []
+	var cows := []
+	for i in W.count():
+		if W.kind[i] == "hay": hay.append(i)
+		elif W.kind[i] == "cow": cows.append(i)
+	var res := {"hay_rifle": false, "shots": 0, "hay_laser": false, "hay_ash": false, "cow_dead": false, "cow_lying": false, "moo_gone": false}
+	if hay.size() >= 1:
+		var hi: int = hay[0]
+		var hp_: Vector3 = W.base[hi] + Vector3(0, 0.5, 0)
+		_stand(p, hp_, 8.0, W.nodes[hi])
+		for k in 20:
+			await _fire(at, p, "rifle", hp_, 1, 0.2)
+			res["shots"] = k + 1
+			if W.state[hi] == W.BURN: break
+		res["hay_rifle"] = W.state[hi] == W.BURN
+		at.out("[HAYCOW] balík puškou: stav %d žár %.0f po %d ranách, ohňů %d" % [W.state[hi], W.heat[hi], res["shots"], m.fires.size()])
+		var hj := -1
+		for i in hay:
+			if W.state[i] == W.OK and W.base[i].distance_to(W.base[hi]) > 6.0:
+				hj = i
+				break
+		if hj >= 0:
+			var hq: Vector3 = W.base[hj] + Vector3(0, 0.5, 0)
+			_stand(p, hq, 8.0, W.nodes[hj])
+			for k in 3:
+				await _fire(at, p, "laser_rifle", hq, 1, 0.25)
+				if W.state[hj] == W.BURN: break
+			res["hay_laser"] = W.state[hj] == W.BURN
+		# dohoření zkrátit
+		var bale: Node3D = W.nodes[hi]
+		var y0 := bale.scale.y
+		W._until[hi] = W._t + 1.5
+		await at.get_tree().create_timer(3.0).timeout
+		res["hay_ash"] = W.state[hi] == W.GONE and is_instance_valid(bale) and bale.scale.y < y0 * 0.5
+		at.out("[HAYCOW] dohořelo: stav %d výška %.2f -> %.2f" % [W.state[hi], y0, bale.scale.y if is_instance_valid(bale) else -1.0])
+	if cows.size() >= 1:
+		var ci: int = cows[0]
+		var cow: Node3D = W.nodes[ci]
+		var body: Node3D = cow if String(cow.get_meta("model", "")) == "cow" else cow.get_child(0)
+		var alive0: int = (m.map.get("cows_alive", []) as Array).size()
+		var cp: Vector3 = W.base[ci] + Vector3(0, 0.9, 0)
+		p.global_position = cp + Vector3(0, 0, 30)
+		_stand(p, cp, 7.0, cow)
+		for k in 12:
+			await _fire(at, p, "rifle", cp, 1, 0.2)
+			if W.state[ci] == W.DOWN: break
+		res["cow_dead"] = W.state[ci] == W.DOWN
+		await at.get_tree().create_timer(2.0).timeout
+		res["cow_lying"] = absf(body.global_transform.basis.y.normalized().dot(Vector3.UP)) < 0.35
+		res["moo_gone"] = (m.map.get("cows_alive", []) as Array).size() == alive0 - 1
+		at.out("[HAYCOW] kráva: stav %d hp %.0f, živých krav %d -> %d" % [W.state[ci], W.hp[ci], alive0, (m.map.get("cows_alive", []) as Array).size()])
+	var r := "RESULT haycow hay %d cows %d" % [hay.size(), cows.size()]
+	for k in res:
+		r += " %s %s" % [k, str(res[k])]
+	at.out(r)
+	at.get_tree().quit()
+
 ## wreckhost + wreckclient: klient střílí (zásah jde hostiteli), na konci oba vypíšou stav
 ## všech stromů a aut - musí být stejný (a strom u klienta leží).
 static func coop(at: Node, p: Node) -> void:
@@ -148,6 +213,9 @@ static func run(at: Node, p: Node) -> void:
 		a.global_position += Vector3(0, -300, 0)      # (ať nikdo neruší)
 		a.set_physics_process(false)
 	await at.get_tree().create_timer(0.5).timeout
+	if Game.cmd_arg("haycow", "") == "1":
+		await haycow(at, p)
+		return
 	if Game.cmd_arg("stress", "") == "1":
 		p.global_position += Vector3(0, 0, 0)
 		await stress(at, p)
@@ -157,7 +225,7 @@ static func run(at: Node, p: Node) -> void:
 	var cars := []
 	for i in W.count():
 		if W.kind[i] == "tree": trees.append(i)
-		else: cars.append(i)
+		elif W.kind[i] == "car": cars.append(i)
 	var res := {"car_smoke": false, "car_burn": false, "car_boom": false, "wreck": false, "chain": -1.0,
 		"tree_burn": false, "tree_fall": false, "lying": false, "stump": false, "blast_fall": false}
 	var t0 := Time.get_ticks_msec()

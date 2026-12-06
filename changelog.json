@@ -1,4 +1,19 @@
 {
+ "0.72.10": [
+   "Vyšší rasy drží zbraně po svém: Ještěřan obouruč pod paží a mimo boj zavírá tlamu, Bijec jednou rukou od pasu, Levit, Mírotvůrce a Mysloděj jednou rukou. Zbraň už neprochází tělem a ocas mrtvého Ještěřana leží na zemi.",
+   "Nový vetřelec Drtič: Bijec bez zbraně, který se rozběhne na tělo.",
+   "Vetřelci mají vlastní zbraně (plazmový minigun, plazmové dělo, raketomet, plazmový kulomet). Dají se sebrat a střílet z nich.",
+   "Bijci mají nové ruce s prsty, které svírají zbraň nebo pěst.",
+   "Ve dveřích domů už nepřekáží převrácená židle, bedny jde rozbít jednou ranou nožem, stodola stojí jen na farmě a krávy jsou nejvýš dvě a jen na farmě (pevné, bučí jen tam).",
+   "Balíky sena jde zapálit a nechat shořet a živé krávy jde zastřelit.",
+   "Kondor a Čáp mají boční posuvné dveře – z transportéru se dá vyskočit i bokem.",
+   "Minihry v laboratoři a dílně fungují i spoluhráčům v co-opu, Kalibrace se ovládá přímo a Analýza je mírnější. V minihře je vidět i PŘIPRAVEN.",
+   "Vědci sedí u počítačů na židli a píšou na klávesnici, už nevisí v opěradle.",
+   "Glóbus u spoluhráčů v co-opu už nebliká (noc, světla měst) a když hostitel spustí souboj stíhaček, ostatní jdou do boje hned.",
+   "V Nastavení jde vypnout, aby mise začínala se zapnutou svítilnou.",
+   "Hlášky postav: v Nastavení → Zvuk volím Plné, Strohé nebo Bez hlášení. Vojáci a civilisté mají spoustu nových hlášek (raněný, ztráta kamaráda, granát u nohou, čisto, zamčené dveře…).",
+   "Briefingy misí mluví velitelským tónem."
+ ],
  "0.72.9": [
    "Střed hry je klidnější: nové druhy vetřelců přichází postupně podle dní (Levité kolem 18. dne, Ještěřani 42., Bijci 68., Myslodějové 92.) a čerstvý druh se zpočátku objevuje častěji.",
    "Výzkum a výrobu v dílně jde urychlit přesčasy, které zaplatím ze svého žoldu.",

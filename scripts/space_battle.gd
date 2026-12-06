@@ -369,7 +369,7 @@ func _finish() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var ok := outcome != "transport_down"
 	if net and not multiplayer.is_server():
-		if not ok:
+		if not ok and not Net.scene_ordered():
 			Net.mission_params = {}
 			get_tree().change_scene_to_file("res://scenes/Main.tscn")
 		return            # (the host starts the landing: Net._start takes us down)
@@ -398,7 +398,7 @@ func _finish() -> void:
 ## A client after the fight: the host's landing should take him down; if it never comes, back to the lobby.
 func _client_wait(delta: float) -> void:
 	_wait_t += delta
-	if _wait_t > 30.0:
+	if _wait_t > 30.0 and not Net.scene_ordered():
 		set_physics_process(false)
 		Net.mission_params = {}
 		get_tree().change_scene_to_file("res://scenes/Main.tscn")

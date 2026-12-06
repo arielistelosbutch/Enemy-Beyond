@@ -140,6 +140,57 @@ func _initialize() -> void:
 	var t7: bool = heard.size() == 1 and float(heard[0][1]) > 0.0
 	print("[MID] Net.mini_work offline: %s %s" % [t7, heard])
 	ok = ok and t7
+	# 5) (2026-12-06) the minigame screen: a co-op client (viewer copy, not active) sees the project and
+	#    the hours left (it read "nothing to work on, 0 h"), precise reasons, a bot plays Kalibrace
+	C.data["mini"] = {}
+	C.data["research"]["progress"] = 0.0
+	C.data["research"]["paid"] = 0.0
+	var MG = load("res://scripts/minigame.gd")
+	C.active = false
+	C.viewer = true
+	var host := Control.new()
+	root.add_child(host)
+	var mg = MG.open(host, "research")
+	await process_frame
+	var t9: bool = not String(mg.info_lbl.text).begins_with("Vědci teď") and String(mg.status_lbl.text).ends_with("18 h")
+	print("[MID] viewer minigame: '%s' | '%s': %s" % [mg.status_lbl.text, mg.info_lbl.text, t9])
+	mg.close()
+	C.active = true
+	C.viewer = false
+	var why0: String = C.mini_why("research", mm)
+	C.data["mini"] = {C._mini_key(mm): [int(floor(float(C.data["day"]))), C.MINI_DAY]}
+	var why1: String = C.mini_why("research", mm)
+	C.data["mini"] = {}
+	var cur_r: String = C.data["research"]["current"]
+	C.data["research"]["current"] = ""
+	var why2: String = C.mini_why("research", mm)
+	C.data["research"]["current"] = cur_r
+	var t10: bool = why0 == "" and why1.begins_with("Dnes už") and why2.begins_with("Vědci teď")
+	print("[MID] mini_why '%s' '%s' '%s': %s" % [why0, why1, why2, t10])
+	# a bot with a 0.25 s reaction on Kalibrace, the same at 30 and 144 FPS
+	var scores := []
+	for fps in [30.0, 144.0]:
+		var dt: float = 1.0 / fps
+		var ph := [0.3, 1.9, 4.0, 2.2]
+		var n := 0.5
+		var ins := 0.0
+		var hist := []
+		var t := 0.0
+		while t < MG.CAL_TIME:
+			var z: float = MG.cal_zone(t)
+			hist.append([n, z])
+			var o: Array = hist[maxi(0, hist.size() - 1 - int(0.25 * fps))]
+			var push := -1.0 if o[0] > o[1] + 0.03 else (1.0 if o[0] < o[1] - 0.03 else 0.0)
+			n = clampf(n + (MG.cal_drift(t, ph) + push * MG.CAL_PUSH) * dt, 0.0, 1.0)
+			if absf(n - z) <= MG.CAL_ZONE * 0.5:
+				ins += dt
+			t += dt
+		scores.append(snappedf(minf(1.0, ins / MG.CAL_TIME * 1.15), 0.01))
+	var t11: bool = scores[0] > 0.7 and scores[1] > 0.7 and absf(scores[0] - scores[1]) < 0.1 \
+		and is_equal_approx(MG.stop_quality(0.5, 0.5, 0.2), 1.0) and is_equal_approx(MG.stop_quality(0.6, 0.5, 0.2), 0.5) and MG.stop_quality(0.61, 0.5, 0.2) == 0.0
+	print("[MID] kalibrace bot %s, stop quality: %s" % [scores, t11])
+	ok = ok and t9 and t10 and t11
+	host.queue_free()
 	var t8: bool = G.TALENT_TREE.size() == 5 and G.TALENT_TREE[4][0] == "Podpora"
 	for t in G.TALENT_TREE[4][1]:
 		t8 = t8 and G.TALENTS.has(t)

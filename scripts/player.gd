@@ -188,6 +188,7 @@ func _ready() -> void:
 				inv[hs]["home"] = hs
 		armor = String(Game.valid_loadout(Game.veteran()).get("armor", ""))
 		_solo_strip()
+		light_on = Game.light_start   # (0.72.9) volba v Nastavení: začít misi se zhasnutou svítilnou
 		if mission.has_method("home") and mission.home() and inv.has("rh") and not inv.has("back"):
 			# at home: the rifle hangs on the back, hands free (1 / Q takes it down - the range)
 			inv["back"] = inv["rh"]
@@ -470,7 +471,8 @@ var _strike_seg := Vector3.ZERO   # (0.62) the part of the VR clip this blow pla
 var _strike_last := -1            # (which of the recorded blows went last - never twice in a row)
 var _quick_id := ""               # (0.62) the blade from the belt in the hand for one quick cut (V)
 const VM_R := {"rifle": Vector3(0.17, -0.18, -0.4), "sniper": Vector3(0.17, -0.19, -0.42), "plasma_rifle": Vector3(0.17, -0.18, -0.4), "shotgun": Vector3(0.17, -0.19, -0.42), "autocannon": Vector3(0.2, -0.24, -0.48),
-	"minigun": Vector3(0.21, -0.3, -0.42), "laser_minigun": Vector3(0.21, -0.3, -0.42), "plasma_minigun": Vector3(0.21, -0.3, -0.42), "rocket_launcher": Vector3(0.21, -0.1, -0.3)}
+	"minigun": Vector3(0.21, -0.3, -0.42), "laser_minigun": Vector3(0.21, -0.3, -0.42), "plasma_minigun": Vector3(0.21, -0.3, -0.42), "rocket_launcher": Vector3(0.21, -0.1, -0.3),
+	"a_minigun": Vector3(0.21, -0.3, -0.42), "a_cannon": Vector3(0.21, -0.3, -0.42), "a_rocket": Vector3(0.21, -0.1, -0.3), "a_mg": Vector3(0.19, -0.24, -0.42)}
 const VM_ONE_R := Vector3(0.2, -0.2, -0.36)
 const VM_ONE_L := Vector3(-0.2, -0.2, -0.36)
 ## (2026-11-26) Turns the gun in the eyes' view so that its barrel's axis goes through the point the
@@ -541,7 +543,7 @@ func _viewmodel_motion(delta: float, speed: float) -> void:
 		rot = sl["rot"]
 		bob *= 0.25           # the eye stays behind the sight: only a little of the walk shows
 	elif aiming and two:
-		base = Vector3(0.0, -0.165, -0.3) if rid != "rocket_launcher" else Vector3(0.12, -0.09, -0.22)
+		base = Vector3(0.0, -0.165, -0.3) if not rid in ["rocket_launcher", "a_rocket"] else Vector3(0.12, -0.09, -0.22)
 		rot = Vector3(0, 0, 0)
 	elif aiming and pistol_grip():
 		base = Vector3(0.0, -0.105, -0.34)      # both hands, sights in front of the eye
@@ -1082,7 +1084,7 @@ func _carry_dir(look: Vector3) -> Vector3:
 func _hold_mode() -> String:
 	if Game.ITEMS.get(held, {}).get("type", "") != "weapon":
 		return ""
-	if held == "rocket_launcher":
+	if held == "rocket_launcher" or held == "a_rocket":
 		return "tube"
 	if held in HEAVY:
 		return "hip"
@@ -1390,7 +1392,7 @@ var _bclip_gun := ""
 var _bclip_hurt := false
 var _fired_at := -10.0
 ## Heavy guns (cannons, miniguns, the rocket launcher): their own movements (Ari's afk heavy pack).
-const HEAVY := ["minigun", "laser_minigun", "plasma_minigun", "plasma_cannon", "autocannon", "a_heavy", "rocket_launcher", "laser_cannon"]
+const HEAVY := ["minigun", "laser_minigun", "plasma_minigun", "plasma_cannon", "autocannon", "a_heavy", "rocket_launcher", "laser_cannon", "a_minigun", "a_cannon", "a_rocket", "a_mg"]
 ## A handgun in the hand (pistol, revolver, laser / plasma pistol, theirs): the pistol pack's movements.
 func _pistol_body() -> bool:
 	if held == "" or held_l != "" or Game.two_handed(held):
@@ -1566,10 +1568,10 @@ static func hold_want(r: String, l: String, act: int, _act_t: float) -> Dictiona
 				want["forearm.R"] = Vector3(1.15, 0, 0)
 				want["upperarm.L"] = Vector3(0.1 + 0.5 * k, 0, 0.1 + 0.35 * k)
 				want["forearm.L"] = Vector3(0.6 + 0.45 * k, 0, 0)
-		elif r in ["minigun", "laser_minigun", "plasma_minigun", "plasma_cannon", "autocannon", "a_heavy"]:
+		elif r in ["minigun", "laser_minigun", "plasma_minigun", "plasma_cannon", "autocannon", "a_heavy", "a_minigun", "a_cannon", "a_mg"]:
 			want.merge(POSE_HIP)
 			want["upperarm.R"] = Vector3(0.1, 0, -0.35)
-		elif r == "rocket_launcher":
+		elif r == "rocket_launcher" or r == "a_rocket":
 			want.merge(POSE_SHOULDER)
 		elif two:
 			want.merge(POSE_RIFLE)
@@ -1640,7 +1642,7 @@ static func hold_want(r: String, l: String, act: int, _act_t: float) -> Dictiona
 ## carry a long gun, so with one in the hands they are left to move (the hold pose only for the rest,
 ## and the left hand still takes hold of the gun's fore-end by IK).
 const ARM_BONES := ["upperarm.L", "forearm.L", "hand.L", "upperarm.R", "forearm.R", "hand.R"]
-const OWN_HOLD := ["minigun", "laser_minigun", "plasma_minigun", "plasma_cannon", "autocannon", "a_heavy", "rocket_launcher"]
+const OWN_HOLD := ["minigun", "laser_minigun", "plasma_minigun", "plasma_cannon", "autocannon", "a_heavy", "rocket_launcher", "a_minigun", "a_cannon", "a_rocket", "a_mg"]
 func _body_arms_carry() -> bool:
 	# 0.57 (reset after Ari): while the body plays a Mixamo movement, the arms are Mixamo's -
 	# whatever is in the hands. Only an action (reload, blow, throw...) or an emote poses them.
@@ -3570,6 +3572,7 @@ func _pl_shoot(slot: String, wp: Dictionary, rule: Dictionary) -> void:
 			_mg_hot = true
 			Game.play_cut(self, String(VENT_SOUND[0]), global_position + Vector3.UP, float(VENT_SOUND[1]) - 4.0, float(VENT_SOUND[2]), float(VENT_SOUND[3]))      # (not the lizard's "hiss")
 			mission.hud.message("Emitor přehřátý." if rule.get("laser", false) else ("Plazmová komora přehřátá - regulace blokuje výstřel." if String(wp["id"]).begins_with("plasma_") else "Hlavně přehřáté."), 1.5)
+			say("overheat", 0.5)
 	pitch += (0.012 + randf() * 0.01) * kick_mult * (0.5 if prone else 1.0)
 	var from := cam.global_position
 	var basis_ := cam.global_transform.basis
@@ -3579,7 +3582,7 @@ func _pl_shoot(slot: String, wp: Dictionary, rule: Dictionary) -> void:
 	if rule.get("projectile", false):
 		var rs := spread      # (the targeting computer is in Game.mod_spread)
 		var d := (-basis_.z).rotated(basis_.x, randf_range(-rs, rs) * 0.3).rotated(basis_.y, randf_range(-rs, rs) * 0.3).normalized()
-		mission.fire_rocket.rpc(muzzle, d, name, shell if shell != "" else String(rule["ammo"]))
+		mission.fire_rocket.rpc(muzzle, d, name, shell if shell != "" else String(rule.get("rocket_kind", rule["ammo"])))
 		Game.play_at(mission, rule["sound"], muzzle, 2)
 		return
 	if wp["id"] in ["rifle", "pistol", "sniper", "autocannon", "minigun"]:
@@ -4440,24 +4443,59 @@ func _pl_shot_fx(from: Vector3, to: Vector3, snd: String) -> void:
 
 ## (0.65, 26. 11. 2026) Hlášky vojáka - Ariho nahrávky merc_<hláška>_male / _female
 ## (reload, contact, grenade, hit, kill, help). Slyší je všichni kolem; ne víc než jedna za pár sekund.
-const SAY_GAP := 4.0
+## (2026-12-06) Ari: hlášky ať zazní, když je potřeba, ne pořád. Voják mluví nejvýš jednou za
+## SAY_GAP s, stejnou hlášku zopakuje až po SAY_REPEAT s (výjimky v SAY_REPEAT_OF) a z toho, co
+## by šlo říct, řekne jen podíl SAY_CHANCE (důležité varování a volání o pomoc vždy).
+const SAY_GAP := 9.0
+const SAY_REPEAT := 45.0
+const SAY_REPEAT_OF := {"help": 8.0, "nade_in": 6.0, "dying": 20.0, "bleed": 30.0, "downed": 20.0}
+const SAY_ALWAYS := ["help", "nade_in", "dying", "downed"]
+const SAY_CHANCE := 0.6
+const SAY_HEARD := 3.0   # u posluchače: když právě mluvil někdo jiný, další hláška se nepřekřikuje
 var _say_t := -100.0
+var _said := {}
+static var _heard_t := -100.0
 func say(line: String, chance := 1.0) -> void:
-	if not is_multiplayer_authority() or dead or randf() > chance:
+	if not is_multiplayer_authority() or dead:
+		return
+	if not line in SAY_ALWAYS:
+		chance *= SAY_CHANCE
+	if randf() > chance:
 		return
 	var now := Time.get_ticks_msec() / 1000.0
-	if now - _say_t < SAY_GAP and line != "help":
+	if now - _say_t < SAY_GAP and not line in SAY_ALWAYS:
+		return
+	if now - float(_said.get(line, -1000.0)) < float(SAY_REPEAT_OF.get(line, SAY_REPEAT)):
 		return
 	_say_t = now
+	_said[line] = now
 	_say_fx.rpc(line)
 
 @rpc("any_peer", "call_local", "unreliable")
 func _say_fx(line: String) -> void:
 	if mission == null:
 		return
-	var s := Game.merc_line(line, merc.get("look", {}))
+	# (0.73) každý slyší podle svého nastavení hlášek; plné hlášení občas vezme drsnější znění
+	var base: String = Game.CALLOUT_BASE.get(line, "")
+	if not Game.callout_ok(line):
+		line = base
+		if line == "" or not Game.callout_ok(line):
+			return
+	var look: Dictionary = merc.get("look", {})
+	var s := ""
+	var sw: Array = Game.CALLOUT_SWAP.get(line, [])
+	if Game.callouts >= 2 and not sw.is_empty() and randf() < float(sw[1]):
+		s = Game.merc_line(String(sw[0]), look)
+	if s == "":
+		s = Game.merc_line(line, look)
+	if s == "" and base != "":
+		s = Game.merc_line(base, look)
 	if s == "":
 		return
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - _heard_t < SAY_HEARD and not line in SAY_ALWAYS:
+		return
+	_heard_t = now
 	Game.play_at(mission, s, global_position + Vector3(0, 1.6, 0), -1.0)
 
 ## Vetřelec do 40 m nablízku (pro hlášku „Přebíjím!“ - v klidu na základně se nekřičí).
@@ -4470,12 +4508,14 @@ func _in_fight() -> bool:
 ## „Kontakt!“: voják uvidí vetřelce poprvé po delší době klidu (před sebou, nic mezi nimi).
 var _contact_cd := 0.0
 var _contact_quiet := 99.0
+var _races_called := {}
 func _contact_tick(delta: float) -> void:
 	_contact_cd -= delta
 	_contact_quiet += delta
 	if _contact_cd > 0.0 or mission == null or not mission.started():
 		return
 	_contact_cd = 0.5
+	_mates_tick()
 	var eye := cam.global_position
 	var fwd := -cam.global_transform.basis.z
 	for a in mission.aliens():
@@ -4488,9 +4528,34 @@ func _contact_tick(delta: float) -> void:
 		var q := PhysicsRayQueryParameters3D.create(eye, at, Game.WORLD)
 		if get_world_3d().direct_space_state.intersect_ray(q).is_empty():
 			if _contact_quiet > 25.0:
-				say("contact", 0.85)
+				# (0.73) poprvé za misi uvidí tuhle rasu: jméno (po pitvě) nebo „Co to sakra je?!“
+				var rk := String(a.race).trim_suffix("_velitel")
+				if not _races_called.has(rk) and Game.callouts >= 1:
+					_races_called[rk] = true
+					say(Game.race_call(rk), 0.9)
+				else:
+					say("contact", 0.85)
 			_contact_quiet = 0.0
 			return
+
+## (0.73) Hlášky o spolubojovnících (jen vlastní voják): kamarád padl poblíž → „Máme raněného!“,
+## zemřel → „Ztratili jsme ho…“. Raněný, kterému dochází čas → „Do hajzlu, hrozně to bolí…“.
+var _mate_state := {}
+var _dying_said := false
+func _mates_tick() -> void:
+	if downed and not dead and bleed_left < 20.0 and not _dying_said:
+		_dying_said = true
+		say("dying")
+	elif not downed:
+		_dying_said = false
+	for p in mission.players():
+		if p == self or not is_instance_valid(p):
+			continue
+		var stt := 2 if p.dead else (1 if p.downed else 0)
+		var was: int = _mate_state.get(p.name, 0)
+		_mate_state[p.name] = stt
+		if stt > was and not downed and p.global_position.distance_to(global_position) < 25.0:
+			say("lost" if stt == 2 else "downed", 0.85)
 
 ## (0.65) Cizí kulka (spoluhráč při přátelské palbě) letí těsně kolem mé hlavy: zasviští.
 var _whiz_t := 0.0
@@ -4717,6 +4782,8 @@ func _reload(wp: Dictionary, rule: Dictionary) -> void:
 			break
 	if slot == "":
 		mission.hud.message("Nemáš náboje do: %s" % rule["name"], 2.0)
+		if _in_fight():
+			say("dry", 0.8)
 		return
 	if _in_fight():
 		say("reload", 0.6)
@@ -5507,7 +5574,8 @@ func _place_sentry() -> void:
 			at = global_position + dir * 0.35
 		inv.erase(slot)
 		_update_held()
-		mission.req_sentry.rpc_id(1, at, dir, String(name), int(it.get("rounds", -1)), String(it.get("kind", "rifle"))))
+		mission.req_sentry.rpc_id(1, at, dir, String(name), int(it.get("rounds", -1)), String(it.get("kind", "rifle")))
+		say("set", 0.7))
 
 ## F at a turret: top it up with what it fires, or (full / nothing to top it up with) fold it up.
 func sentry_action(s: Node) -> String:
@@ -5616,7 +5684,8 @@ func _spawn_throwable(kind: String, from: Vector3, vel: Vector3, thrower: String
 			if is_instance_valid(rb):
 				var p := rb.global_position
 				rb.queue_free()
-				mission.add_mine(p, thrower, vel))
+				mission.add_mine(p, thrower, vel)
+				say("set", 0.7))
 		return
 	if kind == "flare":
 		rb.add_to_group("flare")      # (a Ještěřan close to it is dazzled)
@@ -5896,7 +5965,13 @@ func hurt(dmg: float, from: Vector3, acid := false, kind := "") -> void:
 	Game.play_ui(self, Game.voice_of("hurt", merc.get("look", {}).get("female", false)), -4)
 	mission.hud.damage_flash(from)
 	if hp > 0 and dmg > 12.0:
-		say("hit", 0.5)
+		# (0.73) kdo už krvácí, ví, že tu může chcípnout; kdo ne, „nemá čas krvácet“
+		if bleeding > 0.3:
+			say("bleed", 0.6)
+		elif randf() < 0.3:
+			say("no_bleed", 0.5)
+		else:
+			say("hit", 0.5)
 	if hp <= 0:
 		hp = 0
 		downed = true
@@ -5996,6 +6071,8 @@ func revived(by: String) -> void:
 	stim_until = mission.t + STIM_TIME
 	_ko_free_t = mission.t + (KO_IMMUNE_SOLO if _solo() else KO_IMMUNE)
 	mission.hud.message("%s tě ošetřil. Jsi zraněný, ale na nohou." % by, 4.0)
+	if by != "Druhý dech":
+		get_tree().create_timer(1.0).timeout.connect(func(): if is_instance_valid(self) and not downed and not dead: say("thanks", 0.7))
 
 ## (0.60) Stood up again (the Strážce, MED-01, a teammate): for a few seconds the stimulant
 ## halves what hits him - time to crawl into cover, not a shield to fight from.
@@ -6164,6 +6241,8 @@ func _treat_teammate(slot: String) -> void:
 		if Game.is_shield(item_in("lh").get("id", "")):
 			heal_time *= 1.6     # the shield on the arm: one hand short
 		var verb := "Ošetřuji %s" if best.downed else "Obvazuji %s"
+		if best.downed:
+			say("treat", 0.8)
 		target.being_healed.rpc_id(target.get_multiplayer_authority(), display_name, heal_time)
 		Game.play_at(mission, "bandage", global_position + Vector3.UP, -6)
 		_start_busy(heal_time, verb % best.display_name, func():
@@ -6271,6 +6350,7 @@ func _use_civilian() -> bool:
 			if need <= 0.0:
 				mission.calm_civ.rpc_id(1, c.name, name)
 				mission.hud.message("\"Pojďte za mnou, dovedu vás k lodi.\"", 2.5)
+				say("follow", 0.8)
 			else:
 				_talk_civ = c
 				_talk_t = 0.0

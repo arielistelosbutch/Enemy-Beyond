@@ -2785,7 +2785,7 @@ func _autotest() -> void:
 			Net.mission_params = {"escort": true, "space": true, "craft": -1, "transport": "pelikan", "mars_id": -1, "escort_n": int(Game.cmd_arg("esc", "3")), "pilots": [], "driver": 0,
 				"gun": Game.cmd_arg("gun", "cannon"), "heavy": Game.cmd_arg("heavy", "missiles")}
 			get_tree().change_scene_to_file("res://scenes/SpaceBattle.tscn")
-		"town", "zoo", "terror", "shouldershot", "radiosprint", "voice", "club", "uimission", "stance", "wshot", "sightshot", "scopelens", "muzzleshot", "pose", "rlanim", "ufoshot", "mapshot", "objtest", "breaktest", "armstest", "invtest", "actshot", "stuntest", "tactics", "cloakshot", "doorshot", "passcheck", "rooftest", "camoshot", "lookshot", "squadshot", "soundcheck", "dronetest", "dronereal", "airdeath", "vipcheck", "climb", "rocktest", "hitbox", "leaktest", "leakmap", "ufohull", "ufoentry", "lawntest", "darktest", "wedgetest", "leantest", "pockettest", "leaveany", "safeend", "failkit", "newmods", "suitwear", "sentryhome", "sentryrange", "skyshot", "zfight", "suittest", "levgrab", "mirotest", "bijtest", "weaktest", "sgtest", "kanontest", "mgheat", "seedtest", "supplytest", "rockettest", "bvtest", "nadtest", "ohntest", "mystest", "koltest", "lasertest", "lcshot", "ppshot", "bijanim", "afkalien", "softparts", "fpmocap", "vrplay", "vrstrike", "strikeshot", "fpreload", "quickcut", "pronetest", "civanim", "civdeath", "tpwalk", "blendtest", "talenttest", "dragshot", "testroom", "plasmatest", "aitest", "nadetest", "searchtest", "feartest", "squadtest", "packtest", "heattest", "tunetest", "styletest", "dirtest", "nemtest", "civtest", "latetest", "reinfcap", "dropshot", "lzcheck", "gunshots", "topshot", "shieldtest", "shieldshot", "locktest", "mocapgame", "beltthrow", "fireshot", "abase", "radartest", "tasktest", "loadshots", "transport", "uifit", "groundtest", "kerbtest", "ceiltest", "rainshot", "lamptest", "wxtest", "wxshot", "pudcheck", "scorchshot", "tracktest", "lensshot", "interiors", "yardtest", "overlaptest", "spectate", "dazetest", "chaintest", "echotest", "dirtshot", "flaretest", "civpanic", "nvgtest", "civstuck", "squeeze", "civlooks", "fragtest", "claytest", "sentrytest", "convoytest", "bugtest", "quartest", "quiettest", "sabretest", "shielddraw", "scantest", "debugkeys", "gunlag", "alnadetest", "deadcost", "lasttest", "wrecktest", "firelag", "marsdeep":
+		"town", "zoo", "terror", "shouldershot", "radiosprint", "voice", "club", "uimission", "stance", "wshot", "sightshot", "scopelens", "muzzleshot", "pose", "rlanim", "ufoshot", "mapshot", "objtest", "breaktest", "armstest", "invtest", "actshot", "stuntest", "tactics", "cloakshot", "doorshot", "passcheck", "rooftest", "camoshot", "lookshot", "squadshot", "soundcheck", "dronetest", "dronereal", "airdeath", "vipcheck", "climb", "rocktest", "hitbox", "leaktest", "leakmap", "ufohull", "ufoentry", "lawntest", "darktest", "wedgetest", "leantest", "pockettest", "leaveany", "safeend", "failkit", "newmods", "suitwear", "sentryhome", "sentryrange", "skyshot", "zfight", "suittest", "levgrab", "mirotest", "bijtest", "weaktest", "sgtest", "kanontest", "mgheat", "seedtest", "supplytest", "rockettest", "bvtest", "nadtest", "ohntest", "mystest", "koltest", "lasertest", "lcshot", "ppshot", "bijanim", "afkalien", "softparts", "fpmocap", "vrplay", "vrstrike", "strikeshot", "fpreload", "quickcut", "pronetest", "civanim", "civdeath", "tpwalk", "blendtest", "talenttest", "dragshot", "testroom", "plasmatest", "aitest", "nadetest", "searchtest", "feartest", "squadtest", "packtest", "heattest", "tunetest", "styletest", "dirtest", "nemtest", "civtest", "latetest", "reinfcap", "dropshot", "lzcheck", "gunshots", "topshot", "shieldtest", "shieldshot", "locktest", "mocapgame", "beltthrow", "fireshot", "abase", "radartest", "tasktest", "loadshots", "transport", "uifit", "groundtest", "kerbtest", "ceiltest", "rainshot", "lamptest", "wxtest", "wxshot", "pudcheck", "scorchshot", "tracktest", "lensshot", "interiors", "yardtest", "overlaptest", "spectate", "dazetest", "chaintest", "echotest", "dirtshot", "flaretest", "civpanic", "nvgtest", "civstuck", "squeeze", "civlooks", "fragtest", "claytest", "sentrytest", "convoytest", "bugtest", "quartest", "quiettest", "sabretest", "shielddraw", "scantest", "debugkeys", "gunlag", "alnadetest", "deadcost", "lasttest", "wrecktest", "farmtest", "firelag", "marsdeep", "taildeath", "alaimshot", "alholdshot", "altune":
 			Net.play_solo()
 			Campaign.active = false
 			Net.start_mission({"type": Game.cmd_arg("mtype", "terror"), "biome": Game.cmd_arg("biome", "town"), "night": Game.cmd_arg("day", "0") != "1",
@@ -2818,7 +2818,7 @@ func _autotest() -> void:
 			Net.start_mission({"type": "recovery", "of_type": Game.cmd_arg("oftype", "crash"), "biome": Game.cmd_arg("biome", "farm"), "night": Game.cmd_arg("day", "0") != "1",
 				"hour": 14.0 if Game.cmd_arg("day", "0") == "1" else 23.0, "place": "Test", "type_name": "Vyzvednout padlé", "id": -1, "size": "medium",
 				"terrain": "temperate", "group": "sedaci", "bodies": bods, "survivors": ["grey", "grey", "grey", "grey", "grey"]})
-		"basewalk", "basepass", "basenade", "basefly", "blastdoor", "npcshot", "baseshot", "echobase", "wallshot", "dazebase", "chainbase":
+		"basewalk", "basepass", "basenade", "basefly", "blastdoor", "npcshot", "sitshot", "baseshot", "echobase", "wallshot", "dazebase", "chainbase":
 			Net.play_solo()
 			var b := []
 			for i in 24:
@@ -2831,7 +2831,7 @@ func _autotest() -> void:
 			Net.start_mission({"type": "base" if atk else "home", "type_name": "Útok na základnu" if atk else "Základna", "base": b, "grid_w": 6, "grid_h": 4, "transport": "heli",
 				"live": ["grey", "levit"], "night": false, "attack": atk, "blips": [[50.0, 15.0], [40.0, -3.0], [10.0, 30.0]], "group": "sedaci",
 				"fallen": _test_fallen(int(Game.cmd_arg("fallen", "0")))})
-		"solo", "rampcheck", "perf", "navcache", "farview", "mergeshot", "shot", "ai", "panic", "arsenal", "evac":
+		"solo", "rampcheck", "sidedoor", "perf", "navcache", "farview", "mergeshot", "shot", "ai", "panic", "arsenal", "evac":
 			if Game.autotest() == "shot":
 				await get_tree().create_timer(1.5).timeout
 				get_viewport().get_texture().get_image().save_png("user://00_menu.png")
@@ -2846,7 +2846,10 @@ func _autotest() -> void:
 				await get_tree().create_timer(0.4).timeout
 				get_viewport().get_texture().get_image().save_png("user://00_settings.png")
 			Net.play_solo()
-			Net.start_mission()
+			if Game.cmd_arg("transport", "") != "":
+				Net.start_mission({"transport": Game.cmd_arg("transport", "")})     # (sidedoor --transport=heli)
+			else:
+				Net.start_mission()
 		"airhost":
 			Net.host(int(Game.cmd_arg("port", str(Net.PORT))))
 			while Net.roster.size() < 2:
@@ -2881,6 +2884,14 @@ func _autotest() -> void:
 			Game.merc["name"] = "Wingman"
 			await get_tree().create_timer(1.0).timeout
 			Net.join("127.0.0.1", int(Game.cmd_arg("port", str(Net.PORT))))
+			if Game.cmd_arg("race", "0") == "1":
+				# (2026-12-06) the host's start arrives while this client goes back to the globe on his own
+				while Net.scene_cmd == "":
+					await get_tree().process_frame
+				var want := Net.scene_cmd.get_file().get_basename()
+				Game.goto_globe()
+				Game.load_scene("res://scenes/Geoscape.tscn")
+				Net.get_tree().create_timer(3.0).timeout.connect(Net.race_result.bind(want))
 		"kickhost":
 			# (0.61) the lobby: the host sees the client's ping and microphone, sends him away,
 			# and the same client cannot come straight back
@@ -3244,8 +3255,14 @@ func _autotest() -> void:
 			Campaign.data["missions"].append(gm)
 			Campaign.launch_craft("kondor", gm, "mission")
 			Net.broadcast_team()
+			if Game.cmd_arg("inbase", "") != "":
+				# (2026-12-06) the host walks round his base meanwhile: his clock goes in whole seconds
+				Net.start_local_base({"type": "home", "type_name": "Základna", "base": Campaign.data["base"].duplicate(true), "grid_w": Campaign.GRID_W, "grid_h": Campaign.GRID_H, "transport": "heli", "live": [], "research": [], "night": false, "hour": 12.0, "blips": []})
+				await get_tree().create_timer(30.0).timeout
+				get_tree().quit()
+				return
 			get_tree().change_scene_to_file("res://scenes/Geoscape.tscn")
-		"geoliveclient":
+		"geoliveclient", "geodiagclient":
 			# (the measuring is done on the globe: geoscape.gd _autotest)
 			Game.merc["name"] = "Klient"
 			await get_tree().create_timer(1.0).timeout

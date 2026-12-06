@@ -14,10 +14,27 @@ const FitCollision := preload("res://scripts/fit_collision.gd")
 ##   auto: kulky málo, plazma/laser víc, kanón a výbuchy nejvíc; pod CAR_SMOKE kouří, pod CAR_FIRE
 ##          hoří (oheň) a za 8-14 s vybuchne (Mission.explode) -> ohořelý vrak (v_car_burnt);
 ##          výbuch zasáhne i auta vedle (řetěz), oheň vedle auto pomalu dopaluje.
+## (2026-12-06, Ari: „zapálit a nechat hořet balíky sena“; „zabíjetelnost kraviček, slib je slib“)
+##   seno: balík (v_hay_bale) chytne od žáru - laser, plazma, zápalná munice, výbuch, oheň vedle
+##          hned, kulky a kanón až po několika zásazích; hoří HAY_BURN s (oheň u paty drží hostitel
+##          při životě), balík pomalu černá a sesedá, zůstane ohořelá hromádka. Oheň přeskočí na
+##          sousední balíky, stromy i dřevo (ohně Mission).
+##   kráva: jen živá (stojící) kráva farmy; kulky, laser, plazma, kanón, výbuch -> padne na bok jako
+##          ty, které na farmě už leží (žádná krev ani kusy, jen tiché bučení), přestane bučet.
 ## Hardcore: žádné texty ani ukazatele. Nic se nepočítá každý snímek (jen hostitel 1× za s u ohňů).
 
 const TREES := ["v_tree_spruce", "v_tree_spruce2", "v_tree_pine", "v_tree_oak", "v_tree_oak2", "v_tree_birch", "v_tree_fruit"]
 const CARS := ["v_car_red", "v_car_blue", "v_car_beige"]
+const HAY := ["v_hay_bale"]
+
+const HAY_IGNITE := 45.0         # žár, při kterém balík chytne
+const HAY_BURN := 75.0           # jak dlouho balík hoří (s)
+const HAY_BURN_MAX := 8          # nejvíc naráz hořících balíků
+## žár balíku podle druhu zásahu (× poškození): kulky ~5 ran z pušky, laser/plazma/výbuch hned
+const HAY_HEAT := {"bullet": 0.3, "laser": 2.0, "plasma": 2.5, "cannon": 0.6, "explosion": 3.0, "fire": 1.0}
+const COW_HP := 80.0
+const COW_MULT := {"bullet": 1.0, "laser": 1.0, "plasma": 1.0, "cannon": 2.0, "explosion": 1.5, "fire": 0.0}
+const COW_FALL := 1.1
 
 const TREE_HP := 220.0           # kanón: autokanón 150 ×1,0 = dvě rány, plazmový/laserový kanón jedna
 const CAR_HP := 300.0
@@ -66,9 +83,9 @@ func setup(m: Node) -> void:
 	for i in n:
 		var w: Node3D = arr[i]
 		nodes.append(w)
-		var k := kind_of(String(w.get_meta("model", "")))
+		var k := kind_node(w)
 		kind.append(k)
-		hp[i] = TREE_HP if k == "tree" else CAR_HP
+		hp[i] = {"tree": TREE_HP, "car": CAR_HP, "cow": COW_HP}.get(k, 1.0)
 		heat[i] = 0.0
 		state[i] = OK
 		base[i] = w.global_position
@@ -76,12 +93,19 @@ func setup(m: Node) -> void:
 		var c := Vector2i(floori(w.global_position.x / 4.0), floori(w.global_position.z / 4.0))
 		if not _grid.has(c): _grid[c] = []
 		_grid[c].append(i)
-	if Game.autotest() != "": print("[WRECK] trees %d cars %d" % [kind.count("tree"), kind.count("car")])
+	if Game.autotest() != "": print("[WRECK] trees %d cars %d hay %d cows %d" % [kind.count("tree"), kind.count("car"), kind.count("hay"), kind.count("cow")])
 
 static func kind_of(model: String) -> String:
 	if model in TREES: return "tree"
 	if model in CARS: return "car"
+	if model in HAY: return "hay"
 	return ""
+
+## Druh uzlu mapy: model podle jména, živá kráva podle značky (MapGen._cow / piece_cow).
+static func kind_node(n: Node) -> String:
+	if n.has_meta("cow_alive"):
+		return "cow"
+	return kind_of(String(n.get_meta("model", "")))
 
 ## MapGen: každé tělo kolize stromu/auta dostane index (zásah ho pak najde).
 static func tag(n: Node3D, i: int) -> void:
@@ -147,6 +171,19 @@ func hit(i: int, dmg: float, wkind: String, hot: bool, from: Vector3, by := "-")
 	var st := state[i]
 	if st == GONE or st == DOWN:
 		return
+	if kind[i] == "hay":
+		if st == OK:
+			heat[i] += dmg * float(HAY_HEAT.get(wkind, 0.3))
+			if hot and wkind == "bullet":
+				heat[i] = maxf(heat[i], HAY_IGNITE)     # zápalná munice
+			if heat[i] >= HAY_IGNITE:
+				_hay_burn(i, by)
+		return
+	if kind[i] == "cow":
+		hp[i] -= dmg * float(COW_MULT.get(wkind, 1.0))
+		if hp[i] <= 0.0:
+			_state.rpc(i, DOWN, atan2(base[i].x - from.x, base[i].z - from.z))
+		return
 	if kind[i] == "tree":
 		if hot and st != BURN:
 			heat[i] += dmg * float(TREE_HEAT.get(wkind, 1.0))
@@ -166,7 +203,9 @@ func blast(p: Vector3, radius: float, dmg: float, by := "-") -> void:
 	for i in near(p, radius + 1.0):
 		var d := Vector2(base[i].x - p.x, base[i].z - p.z).length()
 		var k := clampf(1.15 - d / (radius + 1.0), 0.15, 1.0)
-		if kind[i] == "tree":
+		if kind[i] == "hay" or kind[i] == "cow":
+			hit(i, dmg * k, "explosion", true, p, by)
+		elif kind[i] == "tree":
 			# u kmene (do 1,8 m) plnou silou, dál jen ožehne
 			hit(i, dmg * (k if d < 1.8 else k * 0.25), "explosion", true, p, by)
 		else:
@@ -189,15 +228,22 @@ func _process(delta: float) -> void:
 					heat[i] += 7.0 * randf_range(0.5, 1.5)
 					if heat[i] >= IGNITE_HEAT:
 						_tree_burn(i, "-")
-			elif state[i] != GONE:
+			elif kind[i] == "hay":
+				if state[i] == OK:
+					heat[i] += 14.0 * randf_range(0.5, 1.5)     # seno chytne za pár sekund
+					if heat[i] >= HAY_IGNITE:
+						_hay_burn(i, "-")
+			elif kind[i] == "car" and state[i] != GONE:
 				hp[i] -= 9.0
 				_car_check(i, "-")
 	for i in _until.keys():
 		if _t < float(_until[i]):
+			if kind[i] == "hay" and state[i] == BURN:
+				mission.ignite(base[i], 0.8)      # oheň u balíku hoří, dokud hoří balík (u ohně vedle nic)
 			continue
 		_until.erase(i)
-		if kind[i] == "tree" and state[i] == BURN:
-			_state.rpc(i, GONE, 0.0)          # ohořelý kmen
+		if (kind[i] == "tree" or kind[i] == "hay") and state[i] == BURN:
+			_state.rpc(i, GONE, 0.0)          # ohořelý kmen / hromádka popela
 		elif kind[i] == "car" and state[i] != GONE:
 			var at := base[i] + Vector3(0, 0.6, 0)
 			_state.rpc(i, GONE, 0.0)          # vrak (napřed, ať výbuch nezasáhne sám sebe)
@@ -215,6 +261,19 @@ func _tree_burn(i: int, by: String) -> void:
 	_until[i] = _t + BURN_TIME * randf_range(0.85, 1.15)
 	_state.rpc(i, BURN, 0.0)
 	mission.ignite(base[i], 1.0)
+
+func _hay_burn(i: int, by: String) -> void:
+	var burning := 0
+	for j in state.size():
+		if state[j] == BURN and kind[j] == "hay": burning += 1
+	if burning >= HAY_BURN_MAX:
+		heat[i] = HAY_IGNITE * 0.7          # (počká, až některý dohoří)
+		return
+	_by[i] = by
+	var dur := HAY_BURN * randf_range(0.85, 1.2)
+	_until[i] = _t + dur
+	_state.rpc(i, BURN, dur)
+	mission.ignite(base[i], 0.8)
 
 func _car_check(i: int, by: String) -> void:
 	var f := hp[i] / CAR_HP
@@ -300,17 +359,25 @@ func _state(i: int, st: int, a: float) -> void:
 		SMOKE:
 			_set_fx(i, _smoke(w as Node3D))
 		BURN:
-			if kind[i] == "tree":
+			if kind[i] == "hay":
+				_set_fx(i, _hay_fire(w as Node3D, a))
+				Game.play_at(mission, "fire_ignite", base[i] + Vector3.UP * 0.5, -2)
+			elif kind[i] == "tree":
 				_set_fx(i, _crown_fire(w as Node3D, tall[i]))
 			else:
 				_set_fx(i, _car_fire(w as Node3D))
 				Game.play_at(mission, "fire_ignite", base[i] + Vector3.UP, 0)
 		DOWN:
 			_clear_fx(i)
-			_fall(i, w as Node3D, a)
+			if kind[i] == "cow":
+				_cow_fall(i, w as Node3D, a)
+			else:
+				_fall(i, w as Node3D, a)
 		GONE:
 			_clear_fx(i)
-			if kind[i] == "tree":
+			if kind[i] == "hay":
+				_hay_ash(w as Node3D)
+			elif kind[i] == "tree":
 				if was == DOWN:
 					return
 				_swap(i, w as Node3D, "v_dead_tree", true)
@@ -377,6 +444,85 @@ func _fall(i: int, w: Node3D, yaw: float) -> void:
 		_dust(base[i] + d * tall[i] * 0.5, tall[i])
 		if mission._nav_cache: mission._nav_cache.touch(w)
 		mission._nav_dirty = 2.0)
+
+# ---- seno a krávy --------------------------------------------------------------------------------
+
+## Hořící balík: plameny po balíku (bez světla - světlo a stín má oheň u paty), balík za dobu
+## hoření pomalu zčerná a sesedne na třetinu.
+func _hay_fire(w: Node3D, dur: float) -> Node3D:
+	var n := Node3D.new()
+	mission.add_child(n)
+	n.global_position = w.global_position + Vector3(0, 0.6, 0)
+	n.add_child(_flames(22, Vector3(0.55, 0.3, 0.55), 0.9))
+	var ov := _char_overlay(w)
+	var s0 := w.scale
+	var tw := w.create_tween()
+	w.set_meta("hay_tw", tw)
+	tw.set_parallel(true)
+	tw.tween_property(ov, "albedo_color:a", 0.85, maxf(dur, 1.0))
+	tw.tween_property(w, "scale:y", s0.y * 0.35, maxf(dur, 1.0)).set_ease(Tween.EASE_IN)
+	tw.tween_property(n, "global_position:y", w.global_position.y + 0.3, maxf(dur, 1.0))
+	return n
+
+## Dohořelý balík: černá hromádka (i pro toho, kdo hoření neviděl celé).
+func _hay_ash(w: Node3D) -> void:
+	if w.has_meta("hay_tw"):
+		var tw = w.get_meta("hay_tw")
+		if tw is Tween and tw.is_valid():
+			tw.kill()                         # dohořelo dřív, než došel pomalý tween
+	var ov := _char_overlay(w)
+	ov.albedo_color.a = 0.85
+	w.scale.y = minf(w.scale.y, w.scale.x * 0.35)
+	if mission._nav_cache: mission._nav_cache.touch(w)
+	mission._nav_dirty = 2.0
+
+func _char_overlay(w: Node3D) -> StandardMaterial3D:
+	if w.has_meta("char_ov"):
+		return w.get_meta("char_ov")
+	var ov := StandardMaterial3D.new()
+	ov.albedo_color = Color(0.04, 0.03, 0.02, 0.0)
+	ov.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	for mi in w.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).material_overlay = ov
+	w.set_meta("char_ov", ov)
+	return ov
+
+## Kráva padne na bok (stejně jako krávy, které na farmě už leží), směrem od střelce, když jde.
+## Bez krve a kusů - jen tiché bučení a dopad.
+func _cow_fall(i: int, w: Node3D, away_yaw: float) -> void:
+	var body := w
+	if String(w.get_meta("model", "")) != "cow" and w.get_child_count() > 0 and w.get_child(0) is Node3D:
+		body = w.get_child(0)          # MapGen._cow: držák s modelem uvnitř
+	var b0 := body.transform.basis
+	var p0 := body.position
+	# na kterou stranu: bok krávy, který je blíž směru od střelce
+	var side := 1.0
+	var gx := body.global_transform.basis.x.normalized()
+	if Vector2(gx.x, gx.z).dot(Vector2(sin(away_yaw), cos(away_yaw))) > 0.0:
+		side = -1.0                    # osa x krávy míří od střelce: překlopit na druhou stranu
+	var end_p := p0 + b0 * Vector3(0.98 * side, 0.31, 0)
+	Game.play_at(mission, "cow", base[i] + Vector3.UP, -10.0, 0.8)
+	_remove_moo(i)
+	var tw := body.create_tween()
+	tw.tween_method(func(k: float):
+		if is_instance_valid(body):
+			body.transform.basis = b0 * Basis(Vector3(0, 0, 1), side * PI / 2.0 * k)
+			body.position = p0.lerp(end_p, k),
+		0.0, 1.0, COW_FALL).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_callback(func():
+		if is_instance_valid(body):
+			Game.play_at(mission, "body_drag", base[i] + Vector3.UP * 0.3, -6.0, 0.6)
+			_dust(base[i] + Vector3(0, 0.2, 0), 0.8)
+			if mission._nav_cache: mission._nav_cache.touch(body)
+			mission._nav_dirty = 2.0)
+
+## Mrtvá kráva už nebučí (Mission bučí jen ze živých krav v map["cows_alive"]).
+func _remove_moo(i: int) -> void:
+	var alive: Array = mission.map.get("cows_alive", [])
+	for k in range(alive.size() - 1, -1, -1):
+		var cp: Vector3 = alive[k]
+		if Vector2(cp.x - base[i].x, cp.z - base[i].z).length() < 0.6:
+			alive.remove_at(k)
 
 # ---- efekty (lacné: žádné světlo, světlo a stín má oheň u paty) ------------------------------
 

@@ -155,7 +155,7 @@ func _init() -> void:
 	var items := ["rifle", "pistol", "shotgun", "magnum", "autocannon", "minigun", "rocket_launcher", "plasma_rifle",
 		"sniper", "laser_pistol", "laser_rifle", "laser_cannon", "stun_baton", "knife", "rifle_clip", "sniper_clip",
 		"pistol_clip", "shells", "slugs", "beanbag", "magnum_rounds", "ac_clip", "minigun_belt", "plasma_cell", "rocket", "rocket_ap", "rocket_inc", "grenade",
-		"smoke_grenade", "mine", "sentry", "flare", "medkit", "a_pistol", "a_rifle", "a_heavy", "a_pack", "stit", "stit_x", "vesta",
+		"smoke_grenade", "mine", "sentry", "flare", "medkit", "a_pistol", "a_rifle", "a_heavy", "a_minigun", "a_cannon", "a_rocket", "a_mg", "a_pack", "stit", "stit_x", "vesta",
 		"pancir", "oblek", "scanner", "radio", "nvg", "energo_nuz", "savle", "laser_minigun", "jet_laser_mg", "jet_laser_cannon", "plasma_pistol", "plasma_cannon", "plasma_minigun", "plasma_grenade"]
 	var crafts := ["ufo_scout", "ufo_raider", "ufo_harvester", "ufo_battleship", "ufo_supply", "sokol", "jestrab", "pelikan", "heli", "dropship"]
 	var all := []

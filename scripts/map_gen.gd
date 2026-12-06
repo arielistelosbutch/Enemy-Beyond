@@ -19,7 +19,7 @@ var info := {
 	"player_spawns": [], "alien_spawns": [], "waypoints": [], "cover": [],
 	"evac": Vector3.ZERO, "ufo": Vector3.ZERO, "lights": [], "surfaces": [], "size": BLOCK * N,
 	"elec_lights": [], "sounds": [], "barn": Vector3.ZERO, "house": Vector3.ZERO,
-	"windows": [], "roofs": [], "doors": [], "cows": [], "circle": Vector3.ZERO, "truck": Vector3.ZERO, "breakables": [], "landmarks": [], "vip_spots": [],
+	"windows": [], "roofs": [], "doors": [], "cows": [], "cows_alive": [], "circle": Vector3.ZERO, "truck": Vector3.ZERO, "breakables": [], "landmarks": [], "vip_spots": [],
 }
 var us := 2                # how many blocks the ship takes on a side
 var _sky_x := -9           # the Kondor's column (roads keep off it)
@@ -30,6 +30,9 @@ var _circle_done := false
 
 var biome := "farm"
 var capturing := false        # (MapPieces.capture: the editor takes a block down into data)
+## (2026-11-30, Ari: „ve dveřích je převrácená židle, která blokuje chození“) while true, box() and
+## cyl() build without collision: small knocked-over clutter must not stop a merc or a civilian.
+var _no_collide := false
 var _into: Node3D = null      # box() / cyl() build into this node instead of the map (a table knocked over as one)
 static var _box_meshes := {}
 var _cap_calls: Array = []
@@ -172,7 +175,7 @@ func build(parent: Node3D, map_seed: int, params := {}) -> Dictionary:
 		farm.append(["house", "house2", "garden", "orchard", "ruin"][i % 5])
 	match biome:
 		"town":
-			farm = ["chapel", "fuel", "shop", "pub", "park", "parking", "house2", "house2", "house", "house", "house2", "barn", "garden", "ruin", "house2"]
+			farm = ["chapel", "fuel", "shop", "pub", "park", "parking", "house2", "house2", "house", "house", "house2", "house", "garden", "ruin", "house2"]     # (2026-11-30, Ari: a barn makes no sense in a town)
 			for i in maxi(0, (N * N - 49) / 5):      # bigger towns: more houses
 				farm.append(["house", "house2", "garden", "shop", "ruin", "parking", "pub", "park"][i % 8])
 		"polar":
@@ -234,7 +237,7 @@ func build(parent: Node3D, map_seed: int, params := {}) -> Dictionary:
 		for z in N:
 			Game.load_step(Game.BUILD_MAP_FROM + (Game.BUILD_TILES_TO - Game.BUILD_MAP_FROM) * float(x * N + z) / float(N * N))     # 0.72: the loading bar moves
 			var o := Vector3(x * BLOCK, 0, z * BLOCK)
-			var dsg: Dictionary = {} if grid[x][z] in ["sky", "ufo", "convoy", "jet"] else MapPieces.pick(self, grid[x][z])
+			var dsg: Dictionary = {} if grid[x][z] in ["sky", "ufo", "convoy", "jet"] or (grid[x][z] == "pasture" and biome == "polar") else MapPieces.pick(self, grid[x][z])      # (2026-11-30: the saved pasture is green grass and a hay trough - in the snow the generator's open snow field)
 			if not dsg.is_empty():
 				if grid[x][z] in ["house2", "ruin", "garden", "orchard", "stream", "rocks", "cabin", "warehouse", "containers", "tanks", "yard", "fuel", "hangar", "barracks", "radar", "sandbags", "shop", "pub", "park", "parking", "icelake", "icespires", "polarhut"]:
 					info["landmarks"].append([grid[x][z], o])
@@ -330,7 +333,8 @@ func build(parent: Node3D, map_seed: int, params := {}) -> Dictionary:
 	if Game.autotest() != "": print("[MAP] nav done %d ms" % (Time.get_ticks_msec() - _t0))
 	return info
 
-## (Ari 27. 11.) Stromy a auta, které jde zapálit, pokácet a vyhodit do vzduchu (Wreck v misi):
+## (Ari 27. 11.) Stromy a auta, které jde zapálit, pokácet a vyhodit do vzduchu (Wreck v misi);
+## (6. 12.) i balíky sena (hoří) a živé krávy (jde je zastřelit):
 ## seznam v pořadí potomků mapy (na všech počítačích stejný), každé tělo kolize dostane index.
 func _wrecks() -> void:
 	info["wrecks"] = []
@@ -339,7 +343,7 @@ func _wrecks() -> void:
 	for n in root.get_children():
 		if not n is Node3D or (n as Node).is_queued_for_deletion():
 			continue
-		if WreckScript.kind_of(String((n as Node).get_meta("model", ""))) == "":
+		if WreckScript.kind_node(n) == "":
 			continue
 		WreckScript.tag(n, info["wrecks"].size())
 		info["wrecks"].append(n)
@@ -624,6 +628,8 @@ func _roof_slab(pos: Vector3, size: Vector3, material: Material) -> bool:
 	return true
 
 func box(pos: Vector3, size: Vector3, material: Material, collide := true, rot_y := 0.0) -> Node3D:
+	if _no_collide:
+		collide = false      # (2026-11-30) small clutter knocked over: you walk through it
 	if material == Game.mat("roof", 1.0):
 		collide = true       # roofs can be climbed onto
 	if material == Game.mat("roof", 1.0) and size.y < 0.2 and minf(size.x, size.z) >= 2.5 and rot_y == 0.0 and not capturing:
@@ -692,6 +698,8 @@ func box(pos: Vector3, size: Vector3, material: Material, collide := true, rot_y
 	return mi
 
 func cyl(pos: Vector3, r_top: float, r_bot: float, h: float, material: Material, collide := true, sides := 8) -> Node3D:
+	if _no_collide:
+		collide = false
 	var mi := MeshInstance3D.new()
 	var cm := CylinderMesh.new()
 	cm.top_radius = r_top
@@ -1401,8 +1409,46 @@ func _pasture(o: Vector3) -> void:
 	if rng.randf() < 0.6:
 		_prop("trough", _jit(o, 2.5), rng.randf() * TAU)
 	for i in rng.randi_range(0, 2):
-		_cow(_jit(o, 2.5), rng.randf() < 0.75)
+		var cp := _jit(o, 2.5)
+		var dead := rng.randf() < 0.75       # (the rng draws stay, so a seed builds the same map)
+		if cows_ok():
+			_cow(cp, dead)
 	info["waypoints"].append(o + Vector3(BLOCK / 2, 0, BLOCK / 2))
+
+## (2026-11-30, Ari: „krav je hodně a všude, jsou průchozí, dá se skrze ně střílet, nemají animace -
+## jen jako ambient na pozadí farmy“) cows only on a farm map, at most COW_MAX of them, solid.
+const COW_MAX := 2
+func cows_ok() -> bool:
+	return biome == "farm" and terrain != "desert" and (info["cows"] as Array).size() < COW_MAX
+
+## The cow's collision in the model's own space (cow.glb has none): body and head, so a bullet
+## stops on it and nobody walks through it.
+func _cow_solid(body: Node3D) -> void:
+	var sb := StaticBody3D.new()
+	sb.collision_layer = 1
+	for part in [[Vector3(0, 0.78, -0.08), Vector3(0.72, 1.0, 1.95)], [Vector3(0, 1.18, -1.05), Vector3(0.36, 0.42, 0.42)]]:
+		var cs := CollisionShape3D.new()
+		var sh := BoxShape3D.new()
+		sh.size = part[1]
+		cs.shape = sh
+		cs.position = part[0]
+		sb.add_child(cs)
+	body.add_child(sb)
+
+## A cow from a saved block (MapPieces): only where cows_ok(), solid. null = none here.
+func piece_cow(p: Vector3, r_deg: Vector3) -> Node3D:
+	if not cows_ok():
+		return null
+	var n := Game.model("cow")
+	root.add_child(n)
+	n.position = p
+	n.rotation_degrees = r_deg
+	_cow_solid(n)
+	info["cows"].append(p)
+	if absf(r_deg.z) < 30.0 and absf(r_deg.x) < 30.0:
+		info["cows_alive"].append(p)
+		n.set_meta("cow_alive", true)       # (2026-12-06) živou krávu jde zastřelit (Wreck)
+	return n
 
 ## Cows. Most of them dead - lying on their side, some of them cut open with
 ## surgical precision. Sometimes one stands, perfectly still, facing the UFO.
@@ -1411,8 +1457,10 @@ func _cow(p: Vector3, dead: bool) -> void:
 	root.add_child(holder)
 	holder.position = p
 	info["cows"].append(p)
+	if not dead:
+		info["cows_alive"].append(p)
+		holder.set_meta("cow_alive", true)       # (2026-12-06) živou krávu jde zastřelit (Wreck)
 	holder.rotation.y = rng.randf() * TAU
-	var hide := Game.color_mat(Color(0.75, 0.72, 0.68))
 	var body := Game.model("cow")
 	holder.add_child(body)
 	if dead:
@@ -1427,10 +1475,9 @@ func _cow(p: Vector3, dead: bool) -> void:
 			cut.material_override = Game.color_mat(Color(0.25, 0.02, 0.03))
 			body.add_child(cut)
 			cut.position = Vector3(0, 1.36, 0.05)
-		box(p + Vector3(0, 0.3, 0), Vector3(1.5, 0.6, 1.5), hide, true).visible = false
 	else:
 		holder.look_at(Vector3(info["ufo"].x, p.y, info["ufo"].z) if info["ufo"] != Vector3.ZERO else p + Vector3(0, 0, -1), Vector3.UP)
-		box(p + Vector3(0, 0.8, 0), Vector3(0.8, 1.6, 0.8), hide, true).visible = false
+	_cow_solid(body)       # (2026-11-30: was a hidden box at the middle; the head and the rump were air)
 	_cover(p + Vector3(1.3, 0, 0))
 
 
@@ -2347,10 +2394,12 @@ func _house(o: Vector3) -> void:
 	_table(Vector3.ZERO, Vector2(1.6, 1.0))
 	var fallen := Node3D.new()
 	root.add_child(fallen)
-	fallen.position = c + Vector3(3.6, 0.31, 0.6)
+	fallen.position = c + Vector3(2.2, 0.31, 1.3)     # (2026-11-30: it lay in the front door x 3.0-4.2 and blocked it; now beside the table)
 	fallen.rotation = Vector3(1.5, 0.7, 0)
 	_into = fallen
+	_no_collide = true
 	_house_chair(Vector3.ZERO)
+	_no_collide = false
 	_into = null
 	var lamp := OmniLight3D.new()
 	lamp.light_color = Color(1.0, 0.78, 0.5)
@@ -3323,8 +3372,10 @@ func _shop(o: Vector3) -> void:
 	# the sign over the shop window
 	box(c + Vector3(w / 2, 2.8, -0.2), Vector3(6.0, 0.7, 0.08), Game.color_mat(Color(0.12, 0.3, 0.5)), false)
 	box(c + Vector3(w / 2, 2.8, -0.245), Vector3(4.4, 0.24, 0.02), Game.color_mat(Color(0.9, 0.85, 0.6), true), false)
-	for i in 3:
-		_crate(c + Vector3(1.0 + i * 1.3, 0, 7.6), 0.9)
+	# (Ari 30. 11.) the third crate sat in the storeroom doorway - it goes on top of the middle one
+	_crate(c + Vector3(1.0, 0, 7.6), 0.9)
+	_crate(c + Vector3(2.3, 0, 7.6), 0.9)
+	_crate(c + Vector3(2.3, 0.9, 7.6), 0.8)
 	_lamp(c + Vector3(3.0, h - 0.4, 3.0), 1.0, 7.0, Color(0.95, 0.98, 1.0))
 	_lamp(c + Vector3(7.0, h - 0.4, 3.0), 1.0, 7.0, Color(0.95, 0.98, 1.0))
 	info["waypoints"].append(c + Vector3(4.5, 0, 1.5))
@@ -3548,8 +3599,19 @@ func _skyranger(o: Vector3) -> void:
 		_ship_shell(ship)
 	var first := root.get_child_count()
 	# fuselage pointing away from the map (nose at -z), ramp open towards +z
-	box(c + Vector3(-1.6, 1.4, 0), Vector3(0.3, 2.8, 8), m)
-	box(c + Vector3(1.6, 1.4, 0), Vector3(0.3, 2.8, 8), m)
+	# (2026-12-06) the side walls have the side doors in them (z -3.42..-2.42, up to 2.15 m,
+	# tools/blender/side_door.py); mission._build_door shuts them until the ramp opens
+	var side := ship.find_child("SideDoorR", true, false) != null      # (the Pelikán has none)
+	for sx in [-1.6, 1.6]:
+		if side:
+			box(c + Vector3(sx, 1.4, -3.71), Vector3(0.3, 2.8, 0.58), m)
+			box(c + Vector3(sx, 1.4, 0.79), Vector3(0.3, 2.8, 6.42), m)
+			box(c + Vector3(sx, 2.475, -2.92), Vector3(0.3, 0.65, 1.0), m)
+			box(c + Vector3(signf(sx) * 1.97, 0.06, -2.92), Vector3(0.44, 0.12, 0.7), m)      # the fold-down step
+		else:
+			box(c + Vector3(sx, 1.4, 0), Vector3(0.3, 2.8, 8), m)
+	if side:
+		info["side_doors"] = [c + Vector3(-1.88, 0.2, -2.92), c + Vector3(1.88, 0.2, -2.92)]
 	box(c + Vector3(0, 2.9, 0), Vector3(3.5, 0.3, 8), m)
 	box(c + Vector3(0, 1.4, -4.0), Vector3(3.5, 2.8, 0.3), m)
 	box(c + Vector3(0, 0.1, 0), Vector3(3.2, 0.2, 8), Game.mat("metal"), false)
