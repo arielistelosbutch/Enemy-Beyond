@@ -19,7 +19,7 @@ var info := {
 	"player_spawns": [], "alien_spawns": [], "waypoints": [], "cover": [],
 	"evac": Vector3.ZERO, "ufo": Vector3.ZERO, "lights": [], "surfaces": [], "size": BLOCK * N,
 	"elec_lights": [], "sounds": [], "barn": Vector3.ZERO, "house": Vector3.ZERO,
-	"windows": [], "roofs": [], "doors": [], "cows": [], "cows_alive": [], "circle": Vector3.ZERO, "truck": Vector3.ZERO, "breakables": [], "landmarks": [], "vip_spots": [],
+	"windows": [], "roofs": [], "doors": [], "cows": [], "cows_alive": [], "circle": Vector3.ZERO, "truck": Vector3.ZERO, "breakables": [], "landmarks": [], "vip_spots": [], "town_plots": [], "woodpiles": [],
 }
 var us := 2                # how many blocks the ship takes on a side
 var _sky_x := -9           # the Kondor's column (roads keep off it)
@@ -40,9 +40,11 @@ var mtype := "crash"
 var ufo_kind := "scout"
 
 var _t0 := 0
+var _seed := 0
 func build(parent: Node3D, map_seed: int, params := {}) -> Dictionary:
 	_t0 = Time.get_ticks_msec()
 	rng.seed = map_seed
+	_seed = map_seed
 	biome = params.get("biome", "farm")
 	mtype = params.get("type", "crash")
 	if mtype == "recovery":
@@ -110,6 +112,7 @@ func build(parent: Node3D, map_seed: int, params := {}) -> Dictionary:
 		_zfix()
 		Game.load_step(Game.BUILD_TILES_TO + 0.10)
 		nav.bake_navigation_mesh(false)
+		_prune_paths()
 		Game.load_step(Game.BUILD_MAP_TO)
 		return info
 	# layout: UFO 2x2 somewhere in the middle, the Kondor at an edge block
@@ -166,6 +169,8 @@ func build(parent: Node3D, map_seed: int, params := {}) -> Dictionary:
 			if grid[ux][z] == "":
 				grid[ux][z] = ("street" if biome in ["town", "industrial", "base"] else "road") + "_ns"
 	_lay_roads(grid, ux, uz)
+	if Game.cmd_arg("oldstream", "") == "":
+		_lay_stream(grid, ux, uz)
 	# the landmarks of each kind of place first, then the fill around them
 	var extra := maxi(0, (N * N - 49) / 12)     # bigger maps: more of everything
 	var farm := ["house", "barn", "house2", "garden", "ruin" if rng.randf() < 0.5 else "orchard"]
@@ -183,15 +188,15 @@ func build(parent: Node3D, map_seed: int, params := {}) -> Dictionary:
 			for i in extra:
 				farm.append(["icelake", "icespires", "rocks"][i % 3])
 		"forest":
-			farm = ["stream", "rocks", "cabin" if rng.randf() < 0.7 else "ruin"]
+			farm = ["rocks", "cabin" if rng.randf() < 0.7 else "ruin"]     # (2026-12-09: the creek is a line, _lay_stream)
 			if rng.randf() < 0.5:
 				farm.append("house")
 			for i in extra:
-				farm.append(["stream", "rocks", "ruin"][i % 3])
+				farm.append(["rocks", "rocks", "ruin"][i % 3])
 		"mountain":
-			farm = ["cabin", "rocks", "rocks", "stream", "cabin" if rng.randf() < 0.5 else "ruin"]
+			farm = ["cabin", "rocks", "rocks", "cabin" if rng.randf() < 0.5 else "ruin"]
 			for i in extra:
-				farm.append(["rocks", "cabin", "stream"][i % 3])
+				farm.append(["rocks", "cabin", "rocks"][i % 3])
 		"base":
 			farm = ["hangar", "hangar", "barracks", "barracks", "radar", "house2", "sandbags", "sandbags", "containers", "tanks", "yard"]
 			for i in extra:
@@ -206,17 +211,33 @@ func build(parent: Node3D, map_seed: int, params := {}) -> Dictionary:
 			farm = ["warehouse", "warehouse", "containers", "containers", "tanks", "yard", "yard", "fuel"]
 			for i in maxi(0, (N * N - 49) / 6):
 				farm.append(["warehouse", "containers", "yard", "tanks", "ruin"][i % 5])
+	var town := biome == "town" and Game.cmd_arg("oldtown", "") == ""
+	var rural_fuel := not town and biome in ["farm", "desert"] and Game.cmd_arg("oldfuel", "") == ""
 	for f in farm:
+		var need := _needs_street(f) if town else (3 if rural_fuel and f == "fuel" else 0)
+		var pre := "road" if need == 3 else "street"
+		var done := false
 		for tries in 50:
 			var x := rng.randi_range(0, N - 1)
 			var z := rng.randi_range(1, N - 1)
-			if grid[x][z] == "":
+			if grid[x][z] == "" and (need == 0 or _street_side(grid, x, z, need == 2, pre) != ""):
 				grid[x][z] = f
+				done = true
 				break
+		if not done and need > 0:
+			# (a town: by a street or not at all - look through every free plot by a street)
+			var spots := []
+			for x in N:
+				for z in range(1, N):
+					if grid[x][z] == "" and _street_side(grid, x, z, need == 2, pre) != "":
+						spots.append(Vector2i(x, z))
+			if not spots.is_empty():
+				var sp: Vector2i = spots[rng.randi() % spots.size()]
+				grid[sp.x][sp.y] = f
 	# the fill: only what belongs to this kind of place (no single road pieces - roads are lines)
 	var fill := ["field", "field", "pasture", "pasture", "forest", "forest", "orchard", "garden", "meadow", "meadow", "meadow"]
 	match biome:
-		"forest": fill = ["forest", "forest", "forest", "forest", "forest", "rocks", "pasture", "stream", "meadow", "meadow"]
+		"forest": fill = ["forest", "forest", "forest", "forest", "forest", "rocks", "pasture", "meadow", "meadow"]
 		"town": fill = ["garden", "house", "house2", "parking", "garden", "meadow", "house2"]
 		"mountain": fill = ["forest", "forest", "rocks", "rocks", "pasture", "meadow", "meadow"]
 		"industrial": fill = ["yard", "yard", "containers", "parking", "yard"]
@@ -231,12 +252,20 @@ func build(parent: Node3D, map_seed: int, params := {}) -> Dictionary:
 	for x in N:
 		for z in N:
 			if grid[x][z] == "":
-				grid[x][z] = fill[rng.randi() % fill.size()]
+				var f: String = fill[rng.randi() % fill.size()]
+				if town and _needs_street(f) > 0 and _street_side(grid, x, z, _needs_street(f) == 2) == "":
+					f = "garden" if rng.randf() < 0.6 else "meadow"      # (back plots: gardens)
+				grid[x][z] = f
+	if town:
+		_plan_fronts(grid)
+	elif rural_fuel:
+		_plan_fronts(grid, "road")
 
 	for x in N:
 		for z in N:
 			Game.load_step(Game.BUILD_MAP_FROM + (Game.BUILD_TILES_TO - Game.BUILD_MAP_FROM) * float(x * N + z) / float(N * N))     # 0.72: the loading bar moves
 			var o := Vector3(x * BLOCK, 0, z * BLOCK)
+			_cell = Vector2i(x, z)
 			var dsg: Dictionary = {} if grid[x][z] in ["sky", "ufo", "convoy", "jet"] or (grid[x][z] == "pasture" and biome == "polar") else MapPieces.pick(self, grid[x][z])      # (2026-11-30: the saved pasture is green grass and a hay trough - in the snow the generator's open snow field)
 			if not dsg.is_empty():
 				if grid[x][z] in ["house2", "ruin", "garden", "orchard", "stream", "rocks", "cabin", "warehouse", "containers", "tanks", "yard", "fuel", "hangar", "barracks", "radar", "sandbags", "shop", "pub", "park", "parking", "icelake", "icespires", "polarhut"]:
@@ -267,6 +296,10 @@ func build(parent: Node3D, map_seed: int, params := {}) -> Dictionary:
 				"garden": _garden(o)
 				"orchard": _orchard(o)
 				"stream": _stream(o)
+				"stream_ns": _creek_cell(o, false)
+				"stream_ew": _creek_cell(o, true)
+				"bridge_ns": _bridge(o, false)
+				"bridge_ew": _bridge(o, true)
 				"rocks": _rocks(o)
 				"cabin": _cabin(o)
 				"warehouse": _warehouse(o)
@@ -310,6 +343,8 @@ func build(parent: Node3D, map_seed: int, params := {}) -> Dictionary:
 		_site_spawns()
 	else:
 		_lawn_off()
+	if site == "" and info["ufo"] != Vector3.ZERO:
+		_ufo_glow(info["ufo"], float(info.get("ufo_r", 24.0)))
 	if Game.autotest() != "": print("[MAP] ufo done")
 	Game.load_step(Game.BUILD_TILES_TO + 0.03)
 	_war_scars(grid, params)
@@ -318,6 +353,8 @@ func build(parent: Node3D, map_seed: int, params := {}) -> Dictionary:
 	_borders()
 	_clear_doors()
 	_untangle()
+	_civ_traces()
+	_lit_windows()
 	_wrecks()
 	_shootable_lamps()
 	Game.load_step(Game.BUILD_TILES_TO + 0.05)
@@ -329,9 +366,447 @@ func build(parent: Node3D, map_seed: int, params := {}) -> Dictionary:
 	_stone_obstacles()
 	Game.load_step(Game.BUILD_TILES_TO + 0.12)
 	nav.bake_navigation_mesh(false)
+	_prune_paths()
 	Game.load_step(Game.BUILD_MAP_TO)
 	if Game.autotest() != "": print("[MAP] nav done %d ms" % (Time.get_ticks_msec() - _t0))
+	info["cells"] = grid.duplicate(true)      # (2026-12-09) co stojí ve kterém bloku 12 m – bučení jen mimo zástavbu
 	return info
+
+# ---- 2026-12-09 (Ari: „soumrak a noc“) ------------------------------------------------------------------
+## Lit windows at night: in some houses the people left the lights on - a warm curtain glows behind the
+## glass and a little light falls out onto the wall and the ground. One light (no shadow) per house,
+## the curtains of that house are its "lens": Mission._electric switches them off by day, in a black-out
+## and lets them flicker when the aliens come near, like the street lamps. Own rng (the map stays the same).
+## `--oldnight=1` = as before.
+const LIT_HOUSES := 8
+static var _curtain_mats: Array = []
+func _lit_windows() -> void:
+	info["lit_windows"] = 0
+	if capturing or Game.cmd_arg("oldnight", "") == "1" or mtype == "base" or mtype == "mars":
+		return
+	if not biome in ["town", "farm", "industrial", "forest", "mountain", "desert"] or terrain == "mars":
+		return
+	var tr := RandomNumberGenerator.new()
+	tr.seed = hash([_seed, "lit_windows"])
+	var houses := {}       # cell (6 m) of a house -> its windows (with the inside side)
+	for w in info["windows"]:
+		var c: Vector3 = w["c"]
+		var n: Vector3 = w["n"]
+		if float(w["w"]) < 0.6:
+			continue
+		var in_a := _indoors([Rect2(c.x + n.x * 1.0, c.z + n.z * 1.0, 0, 0)], _ut_roofs)
+		var in_b := _indoors([Rect2(c.x - n.x * 1.0, c.z - n.z * 1.0, 0, 0)], _ut_roofs)
+		if in_a == in_b:
+			continue        # both sides inside (an inner window) or no roof at all (a ruin, a fence)
+		var inward := n if in_a else -n
+		var k := Vector2i(int(floor(c.x / 9.0)), int(floor(c.z / 9.0)))
+		if not houses.has(k): houses[k] = []
+		houses[k].append([w, inward])
+	var keys := houses.keys()
+	keys.sort()
+	_shuffle(keys, tr)
+	var lit := 0
+	var on := 0
+	for k in keys:
+		if lit >= LIT_HOUSES:
+			break
+		if tr.randf() > 0.55:
+			continue
+		var holder := Node3D.new()
+		holder.name = "LitWindows"
+		root.add_child(holder)
+		var best: Array = []
+		for e in houses[k]:
+			if tr.randf() > 0.75:
+				continue
+			var w: Dictionary = e[0]
+			var inward: Vector3 = e[1]
+			var sill := float(w["sill"])
+			var top := 2.0
+			var c: Vector3 = w["c"]
+			var q := MeshInstance3D.new()
+			var qm := QuadMesh.new()
+			qm.size = Vector2(float(w["w"]) + 0.14, top - sill + 0.14)
+			q.mesh = qm
+			q.material_override = _curtain_mat(tr.randi() % 4)
+			q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			holder.add_child(q)
+			q.position = c + Vector3(0, (sill + top) / 2.0, 0) + inward * 0.2
+			q.rotation.y = atan2(-inward.x, -inward.z)        # its face (+z) looks out of the house
+			on += 1
+			if best.is_empty():
+				best = [c + Vector3(0, sill + 0.7, 0) - inward * 0.7]
+		if best.is_empty():
+			holder.free()
+			continue
+		var l := OmniLight3D.new()
+		l.name = "WindowLight"
+		l.light_color = Color(1.0, 0.78, 0.5)
+		l.light_energy = 0.7
+		l.omni_range = 4.5
+		l.omni_attenuation = 1.6
+		l.shadow_enabled = false
+		l.distance_fade_enabled = true
+		l.distance_fade_begin = 45.0
+		l.distance_fade_length = 12.0
+		root.add_child(l)
+		l.position = best[0]
+		l.set_meta("base", 0.7)
+		l.set_meta("lens", holder)
+		l.set_meta("lit_window", true)
+		info["elec_lights"].append(l)
+		lit += 1
+	info["lit_windows"] = on
+	if Game.autotest() != "": print("[MAP] lit windows %d in %d houses" % [on, lit])
+
+## A warm curtain lit from behind (4 kinds: yellow bulb, orange lamp, a TV's blue flicker, a dim room).
+func _curtain_mat(i: int) -> Material:
+	if _curtain_mats.is_empty():
+		var sh := Shader.new()
+		sh.code = """shader_type spatial;
+render_mode unshaded, cull_back;
+uniform vec3 warm = vec3(1.0, 0.75, 0.4);
+uniform float power = 1.0;
+uniform float tv = 0.0;
+uniform float seed = 0.0;
+void fragment() {
+	vec2 u = UV;
+	float folds = 0.8 + 0.2 * sin(u.x * 70.0 + seed) * sin(u.x * 23.0 + seed * 2.0);
+	float drape = smoothstep(0.0, 0.26, u.x) * smoothstep(1.0, 0.74, u.x);      // the curtains drawn to the sides
+	float gap = mix(0.45 * folds, 1.0, drape);
+	float lamp = 1.0 - 0.45 * length((u - vec2(0.5, 0.35)) * vec2(1.2, 1.6));   // brighter where the lamp is
+	float frame = step(0.04, u.x) * step(u.x, 0.96) * step(0.03, u.y) * step(u.y, 0.97);
+	float cross = 1.0 - 0.75 * (1.0 - step(0.012, abs(u.x - 0.5))) * step(0.5, u.y);  // a mullion in the upper half
+	vec3 col = warm * gap * clamp(lamp, 0.35, 1.0) * frame * cross;
+	if (tv > 0.0) {
+		float f = 0.75 + 0.25 * sin(TIME * 9.0 + seed) * sin(TIME * 3.7);
+		col = mix(col, vec3(0.45, 0.6, 1.0) * gap * f, tv);
+	}
+	ALBEDO = col * power;
+}
+"""
+		for spec in [[Color(1.0, 0.74, 0.38), 1.1, 0.0], [Color(1.0, 0.55, 0.25), 0.9, 0.0], [Color(1.0, 0.72, 0.42), 0.9, 0.55], [Color(0.95, 0.7, 0.45), 0.55, 0.0]]:
+			var m := ShaderMaterial.new()
+			m.shader = sh
+			var cc: Color = spec[0]
+			m.set_shader_parameter("warm", Vector3(cc.r, cc.g, cc.b))
+			m.set_shader_parameter("power", spec[1])
+			m.set_shader_parameter("tv", spec[2])
+			m.set_shader_parameter("seed", float(_curtain_mats.size()) * 1.7)
+			_curtain_mats.append(m)
+	return _curtain_mats[i % _curtain_mats.size()]
+
+## (2026-12-10) The open car's door is a thin skin: one-sided shadows on it were jagged up close by day.
+func _shadow_both(n: Node) -> void:
+	if n is GeometryInstance3D and (n as GeometryInstance3D).cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
+		(n as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	for c in n.get_children():
+		_shadow_both(c)
+
+## The ship's own glow at night: a broad violet light round the hull (no shadow), Mission pulses it
+## slowly and hides it by day.
+func _ufo_glow(center: Vector3, r: float) -> void:
+	if capturing or Game.cmd_arg("oldnight", "") == "1":
+		return
+	var g := OmniLight3D.new()
+	g.name = "UfoGlow"
+	g.light_color = Color(0.62, 0.42, 1.0)
+	g.light_energy = 3.0
+	g.omni_range = r + 22.0
+	g.omni_attenuation = 0.75
+	g.shadow_enabled = false
+	g.light_specular = 0.2
+	root.add_child(g)
+	g.position = center + Vector3(0, 2.2, 0)
+	info["ufo_glow"] = g
+
+# ---- 2026-12-09 (Ari: „stopy po civilistech… ať jsou ty modely pěkné“) ---------------------------------
+## Traces of the people who ran: shopping spilt on the pavement, a bike thrown down, a car left with
+## the door open and the lights on, a shop window smashed (the glass lies outside). Only the look:
+## no collision on the small things, the broken pane lets bullets and eyes through like an empty
+## window. Own rng from the map seed, so the rest of the map and every co-op machine stay the same.
+## `--oldtraces=1` = as before.
+var _ut_grid := {}
+var _ut_roofs := {}
+var _slabs := {}
+const TRACE_SETS := {      # mission type: [chance, cars, bags, bikes, panes] (pairs = from, to)
+	"terror": [1.0, [1, 2], [2, 4], [1, 2], [2, 4]],
+	"quarantine": [1.0, [1, 2], [2, 3], [1, 2], [1, 3]],
+	"abduction": [0.85, [0, 1], [1, 2], [0, 1], [0, 2]],
+	"rescue": [0.6, [0, 1], [1, 2], [0, 1], [0, 1]],
+}
+const TRACE_LIGHTS := 2       # cars with real headlights (a spot without shadow each)
+func _civ_traces() -> void:
+	info["traces"] = {"cars": [], "bags": [], "bikes": [], "panes": []}
+	info["headlights"] = []
+	info["car_lamps"] = []
+	if capturing or Game.cmd_arg("oldtraces", "") == "1" or mtype == "base" or mtype == "mars":
+		return
+	if not biome in ["town", "farm", "industrial"] or terrain == "mars":
+		return
+	var tr := RandomNumberGenerator.new()
+	tr.seed = hash([_seed, "civ_traces"])
+	var set: Array = TRACE_SETS.get(mtype, [0.35, [0, 0], [0, 1], [0, 1], [0, 0]])
+	if tr.randf() >= float(set[0]):
+		return
+	var t0 := Time.get_ticks_msec()
+	_slab_scan()
+	var n_cars := tr.randi_range(set[1][0], set[1][1])
+	var n_bags := tr.randi_range(set[2][0], set[2][1])
+	var n_bikes := tr.randi_range(set[3][0], set[3][1])
+	var n_panes := tr.randi_range(set[4][0], set[4][1])
+	# 1. a parked car left open (the driver ran): the closed model swapped for the open one in place
+	var cars := []
+	for n in root.get_children():
+		if n is Node3D and not (n as Node).is_queued_for_deletion():
+			var m := String(n.get_meta("model", ""))
+			if m in ["v_car_red", "v_car_blue", "v_car_beige"]:
+				cars.append(n)
+	_shuffle(cars, tr)
+	var lit := 0
+	for c in cars:
+		if info["traces"]["cars"].size() >= n_cars:
+			break
+		var car: Node3D = c
+		# the open door is on the car's left (-x): it needs a metre of room there
+		var side := car.global_transform.basis.x.normalized() * -1.0
+		var door_at := car.global_position + side * 1.5
+		if _ut_hit(Rect2(door_at.x - 0.5, door_at.z - 0.5, 1.0, 1.0)):
+			continue
+		var om := Game.model(String(car.get_meta("model")) + "_open")
+		root.add_child(om)
+		om.transform = car.transform
+		om.set_meta("prop", String(car.get_meta("prop", "car")) + "_open")
+		FitCollision.fit(om)
+		_shadow_both(om)
+		for mi in om.find_children("*", "MeshInstance3D", true, false):
+			for si in ((mi as MeshInstance3D).mesh.get_surface_count() if (mi as MeshInstance3D).mesh != null else 0):
+				var lm = (mi as MeshInstance3D).get_surface_override_material(si)
+				if lm is ShaderMaterial and float((lm as ShaderMaterial).get_shader_parameter("emission_energy") if (lm as ShaderMaterial).get_shader_parameter("emission_energy") != null else 0.0) > 0.0 \
+						and not lm in info["car_lamps"]:
+					info["car_lamps"].append(lm)
+		var idx := _loose.find(car)
+		if idx >= 0: _loose[idx] = om
+		_cars.erase(car)
+		_cars.append(om)
+		car.free()
+		if lit < TRACE_LIGHTS:
+			lit += 1
+			var sp := SpotLight3D.new()
+			sp.name = "Headlights"
+			sp.light_color = Color(1.0, 0.9, 0.7)
+			sp.light_energy = 3.0
+			sp.spot_range = 17.0
+			sp.spot_angle = 30.0
+			sp.spot_attenuation = 1.4
+			sp.shadow_enabled = false
+			sp.distance_fade_enabled = true
+			sp.distance_fade_begin = 50.0
+			sp.distance_fade_length = 15.0
+			om.add_child(sp)
+			sp.position = Vector3(0, 0.62, -2.05)
+			sp.rotation.x = -0.09
+			# (2026-12-10) by day the lights are not seen: Mission hides them with the street lamps
+			info["headlights"].append(sp)
+		info["traces"]["cars"].append(om)
+		# the shopping fell out by the open door
+		if info["traces"]["bags"].size() < n_bags and tr.randf() < 0.7:
+			var bp := om.global_position + side * 1.9 + om.global_transform.basis.z * tr.randf_range(-0.4, 0.6)
+			_trace_put("bag", bp, tr.randf() * TAU, Vector2(1.6, 1.0))
+	# 2. shopping and bikes: on the way from the doors, on the pavements, on the road
+	var spots := []
+	for d in info["doors"]:
+		spots.append(d["c"])
+	for kc in _keep_clear:
+		var r: Rect2 = kc
+		spots.append(Vector3(r.get_center().x, 0, r.get_center().y))
+	for w in info.get("town_plots", []):
+		if w is Vector3: spots.append(w)
+	if spots.is_empty():
+		spots.append(Vector3(info["size"] / 2.0, 0, info["size"] / 2.0))
+	var tries := 0
+	while info["traces"]["bags"].size() < n_bags and tries < 40:
+		tries += 1
+		var c0: Vector3 = spots[tr.randi() % spots.size()]
+		var p := _trace_near(c0, 1.8, 6.0, Vector2(1.6, 1.0), tr)
+		if p.x > -900.0:
+			_trace_put("bag", p, tr.randf() * TAU, Vector2(1.6, 1.0))
+	tries = 0
+	while info["traces"]["bikes"].size() < n_bikes and tries < 40:
+		tries += 1
+		var c1: Vector3 = spots[tr.randi() % spots.size()]
+		var p2 := _trace_near(c1, 2.0, 8.0, Vector2(2.0, 1.2), tr)
+		if p2.x > -900.0:
+			_trace_put("bike", p2, tr.randf() * TAU, Vector2(2.0, 1.2))
+	# 3. windows smashed: shop windows first (wide), then house windows; glass lies outside
+	var panes := []
+	for b in info["breakables"]:
+		if not is_instance_valid(b) or String(b.get_meta("break_kind", "")) != "glass" or b.has_meta("lamp"):
+			continue
+		var bs := _pane_size(b)
+		if bs == Vector3.ZERO or bs.y < 0.6 or maxf(bs.x, bs.z) < 0.7:
+			continue
+		panes.append([maxf(bs.x, bs.z) + tr.randf() * 1.5, b])
+	panes.sort_custom(func(a, b): return a[0] > b[0])
+	for e in panes:
+		if info["traces"]["panes"].size() >= n_panes:
+			break
+		_smash_pane(e[1], tr)
+	if Game.autotest() != "":
+		print("[MAP] traces cars %d bags %d bikes %d panes %d (%d ms)" % [info["traces"]["cars"].size(),
+			info["traces"]["bags"].size(), info["traces"]["bikes"].size(), info["traces"]["panes"].size(), Time.get_ticks_msec() - t0])
+
+func _shuffle(a: Array, tr: RandomNumberGenerator) -> void:
+	for i in range(a.size() - 1, 0, -1):
+		var j := tr.randi_range(0, i)
+		var t = a[i]
+		a[i] = a[j]
+		a[j] = t
+
+func _ut_hit(r: Rect2) -> bool:
+	return _hits([r], _ut_grid, 0.0)
+
+## A free outdoor spot @a rmin..@a rmax from @a c (not in a wall, a car, a doorway, a house; not at
+## the Kondor), or x = -999.
+func _trace_near(c: Vector3, rmin: float, rmax: float, sz: Vector2, tr: RandomNumberGenerator) -> Vector3:
+	var size: float = info["size"]
+	var evac: Vector3 = info["evac"]
+	for t in 10:
+		var a := tr.randf() * TAU
+		var d := tr.randf_range(rmin, rmax)
+		var p := c + Vector3(cos(a) * d, 0, sin(a) * d)
+		if p.x < 2.5 or p.z < 2.5 or p.x > size - 2.5 or p.z > size - 2.5:
+			continue
+		if Vector2(p.x - evac.x, p.z - evac.z).length() < 9.0:
+			continue
+		var r := Rect2(p.x - sz.x / 2.0, p.z - sz.x / 2.0, sz.x, sz.x)      # (any turn of it)
+		if _ut_hit(r) or _indoors([r], _ut_roofs):
+			continue
+		var clash := false
+		for k in ["bags", "bikes"]:
+			for o in info["traces"][k]:
+				if is_instance_valid(o) and Vector2((o as Node3D).position.x - p.x, (o as Node3D).position.z - p.z).length() < 2.2:
+					clash = true
+		if clash:
+			continue
+		return p
+	return Vector3(-999, 0, -999)
+
+func _trace_put(kind: String, p: Vector3, yaw: float, sz: Vector2) -> void:
+	var n := Game.model("v_trace_" + kind)
+	root.add_child(n)
+	n.position = Vector3(p.x, _slab_top(p), p.z)
+	n.rotation.y = yaw
+	n.set_meta("trace", kind)
+	info["traces"][kind + "s"].append(n)
+	_bucket_add(_ut_grid, Rect2(p.x - sz.x / 2.0, p.z - sz.x / 2.0, sz.x, sz.x))
+
+## Low walkable slabs (pavements, steps, floors 5-45 cm): a thing on the pavement lies on top of it.
+func _slab_scan() -> void:
+	_slabs = {}
+	for sb in root.find_children("*", "StaticBody3D", true, false):
+		for cs in (sb as Node).find_children("*", "CollisionShape3D", true, false):
+			var c := cs as CollisionShape3D
+			if c.shape == null or c.disabled or not c.shape is BoxShape3D:
+				continue
+			var a: AABB = c.global_transform * AABB(-(c.shape as BoxShape3D).size / 2.0, (c.shape as BoxShape3D).size)
+			if a.position.y > 0.08 or a.end.y < 0.04 or a.end.y > 0.46:
+				continue
+			var r := Rect2(a.position.x, a.position.z, a.size.x, a.size.z)
+			for gx in range(int(floor(r.position.x / _CELL)), int(floor(r.end.x / _CELL)) + 1):
+				for gz in range(int(floor(r.position.y / _CELL)), int(floor(r.end.y / _CELL)) + 1):
+					var k := Vector2i(gx, gz)
+					if not _slabs.has(k): _slabs[k] = []
+					_slabs[k].append([r, a.end.y])
+func _slab_top(p: Vector3) -> float:
+	var top := 0.0
+	for e in _slabs.get(Vector2i(int(floor(p.x / _CELL)), int(floor(p.z / _CELL))), []):
+		if (e[0] as Rect2).grow(-0.05).has_point(Vector2(p.x, p.z)):
+			top = maxf(top, float(e[1]))
+	return top
+
+## The size of a window pane (its box), world-axis aligned.
+func _pane_size(b: Node) -> Vector3:
+	for c in b.get_children():
+		if c is MeshInstance3D and (c as MeshInstance3D).mesh is BoxMesh:
+			return ((c as MeshInstance3D).mesh as BoxMesh).size
+	return Vector3.ZERO
+
+## Broken glass must read as glass that is broken: the jagged pane a little milkier than a whole one,
+## the cracks white, the shards on the ground glinting (the game's clear glass would hide all of it).
+static var _bg_mats := {}
+func _trace_glass(n: Node) -> void:
+	if _bg_mats.is_empty():
+		var pane := StandardMaterial3D.new()
+		pane.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		pane.albedo_color = Color(0.74, 0.84, 0.9, 0.34)
+		pane.roughness = 0.04
+		pane.metallic_specular = 1.0
+		pane.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var crack := StandardMaterial3D.new()
+		crack.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		crack.albedo_color = Color(0.92, 0.96, 1.0, 0.8)
+		crack.roughness = 0.2
+		crack.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var bits := StandardMaterial3D.new()
+		bits.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		bits.albedo_color = Color(0.8, 0.9, 0.96, 0.72)
+		bits.roughness = 0.02
+		bits.metallic = 0.35
+		bits.metallic_specular = 1.0
+		bits.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_bg_mats = {"pane": pane, "crack": crack, "bits": bits}
+	var shards := n.has_meta("trace")
+	for mi0 in [n] + n.find_children("*", "MeshInstance3D", true, false):
+		if not mi0 is MeshInstance3D:
+			continue
+		var mi := mi0 as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		for i in mi.mesh.get_surface_count():
+			var src := mi.mesh.surface_get_material(i)
+			var nm := src.resource_name if src else ""
+			mi.set_surface_override_material(i, _bg_mats["bits"] if shards else (_bg_mats["crack"] if "Crack" in nm else _bg_mats["pane"]))
+
+## A pane already broken when the team lands: jagged teeth in the frame, shards on the ground
+## outside. The body stays in the list of breakables (the index is the same on every machine) but
+## it is "broken": shots and eyes go through, nothing more breaks.
+func _smash_pane(b: Node3D, tr: RandomNumberGenerator) -> void:
+	var sz := _pane_size(b)
+	var along_x := sz.x >= sz.z
+	var w := maxf(sz.x, sz.z)
+	var nrm := Vector3(0, 0, 1) if along_x else Vector3(1, 0, 0)
+	var at := b.global_position
+	var base := Vector3(at.x, 0, at.z)
+	var out := nrm
+	var in_a := _indoors([Rect2(base.x + nrm.x * 1.2, base.z + nrm.z * 1.2, 0, 0)], _ut_roofs)
+	var in_b := _indoors([Rect2(base.x - nrm.x * 1.2, base.z - nrm.z * 1.2, 0, 0)], _ut_roofs)
+	if in_a and in_b:
+		return        # an inside window: nobody smashed it from the street
+	if in_a:
+		out = -nrm
+	elif not in_b:
+		out = nrm if tr.randf() < 0.5 else -nrm
+	for c in b.get_children():
+		if c is MeshInstance3D:
+			(c as MeshInstance3D).visible = false
+	b.set_meta("broken", true)
+	(b as CollisionObject3D).collision_layer = 0
+	var jag := Game.model("v_trace_pane")
+	b.add_child(jag)
+	jag.rotation.y = 0.0 if along_x else PI / 2.0
+	jag.scale = Vector3(w, sz.y, 1.0)
+	_trace_glass(jag)
+	if tr.randf() < 0.5:
+		jag.scale.x = -w          # (not every window broke the same way)
+	var sh := Game.model("v_trace_shards")
+	root.add_child(sh)
+	var gp := base + out * 0.06
+	sh.position = Vector3(gp.x, _slab_top(gp + out * 0.6), gp.z)
+	sh.rotation.y = atan2(-out.x, -out.z)
+	sh.scale = Vector3(clampf(w / 1.6, 0.6, 2.2), 1.0, clampf(0.7 + w * 0.15, 0.8, 1.3))
+	sh.set_meta("trace", "shards")
+	_trace_glass(sh)
+	info["traces"]["panes"].append(b)
 
 ## (Ari 27. 11.) Stromy a auta, které jde zapálit, pokácet a vyhodit do vzduchu (Wreck v misi);
 ## (6. 12.) i balíky sena (hoří) a živé krávy (jde je zastřelit):
@@ -863,13 +1338,98 @@ func _civ_glow() -> void:
 	info["civ_glow"] = out
 
 const LAWN_BINS := 72
+## 2026-12-09 okolí UFO: the ship ploughed through - no tree, bush or stump left standing in its furrow.
+## (Ari 9. 12.: "všechno, čím proletělo, by mělo být spálené nebo smazané") The ship ploughed in
+## along +z: whatever stood in its path - trees, bushes, hedges, fences, carts, crates - is gone or
+## thrown aside, the trees along the edge of the swath are burnt to bare trunks.
+## Runs before the paths are baked and the meshes merged; uses no rng (the map stays the same otherwise).
+const FURROW_LEN := 21.0
+const FURROW_BURN := 2.6        # m beyond the swath: trees there stand burnt
+const FURROW_KEEP := ["house_roof", "window"]
+const FURROW_TREES := ["tree", "bush", "stump", "log", "cactus", "hay", "dead_tree", "reed", "flower"]
+
+func _furrow_clear(c: Vector3, r: float) -> void:
+	var w := r * 0.85 + 1.4         # the hull plus the banks it threw up
+	var refs := {}
+	for k in info:
+		if k != "breakables":
+			_collect_refs(info[k], refs)
+	var u: Node = info.get("ufo_node")
+	var gone := 0
+	var burnt := 0
+	var moved := 0
+	for n in root.get_children():
+		if not n is Node3D or n == u or not is_instance_valid(n):
+			continue
+		var nd := n as Node3D
+		var q: Vector3 = nd.position - c
+		if q.z < 0.0 or q.z > FURROW_LEN + 1.0 or absf(q.x) > w + FURROW_BURN + 1.0:
+			continue
+		var prop := String(nd.get_meta("prop", ""))
+		if prop != "":
+			if prop in FURROW_KEEP:
+				continue
+			var green := false
+			for t in FURROW_TREES:
+				if prop.begins_with(t):
+					green = true
+			if absf(q.x) < w and q.z <= FURROW_LEN:
+				_loose.erase(nd)
+				_cars.erase(nd)
+				_crosses.erase(nd)
+				nd.free()
+				gone += 1
+			elif green and prop.begins_with("tree") and absf(q.x) < w + FURROW_BURN and q.z <= FURROW_LEN:
+				var d: Node3D = Game.model("v_dead_tree")
+				root.add_child(d)
+				d.position = nd.position
+				d.rotation.y = nd.rotation.y
+				d.set_meta("prop", "dead_tree")
+				FitCollision.fit(d)
+				_loose.erase(nd)
+				_loose.append(d)
+				nd.free()
+				burnt += 1
+			elif green and absf(q.x) < w + FURROW_BURN and q.z <= FURROW_LEN:
+				_loose.erase(nd)
+				nd.free()       # a bush at the edge: burnt away
+				gone += 1
+			continue
+		if absf(q.x) >= w or q.z > FURROW_LEN or refs.has(nd):
+			continue
+		if nd is Light3D or nd is MultiMeshInstance3D or nd is GPUParticles3D or nd is CPUParticles3D \
+				or nd is Decal or String(nd.name).begins_with("Ufo"):
+			continue
+		# a low, small thing standing on the ground: hedge, fence, bed, cart, crate
+		var bb := AABB()
+		var first := true
+		var inv := root.global_transform.affine_inverse()
+		var mis: Array = nd.find_children("*", "MeshInstance3D", true, false)
+		if nd is MeshInstance3D:
+			mis.append(nd)
+		for mi in mis:
+			var a2: AABB = inv * (mi as MeshInstance3D).global_transform * (mi as MeshInstance3D).get_aabb()
+			bb = a2 if first else bb.merge(a2)
+			first = false
+		if first or bb.position.y < -0.05 or bb.end.y > 2.0 or maxf(bb.size.x, bb.size.z) > 4.5:
+			continue
+		if nd.has_meta("break"):
+			# breakables keep their index (it travels over the network): thrown out of the swath
+			var side := 1.0 if q.x >= 0.0 else -1.0
+			nd.position.x = c.x + side * (w + 0.8 + absf(q.x) * 0.3)
+			moved += 1
+			continue
+		nd.free()
+		gone += 1
+	info["furrow_cleared"] = [gone, burnt, moved]
+
 func _lawn_off() -> void:
 	var c: Vector3 = info.get("ufo", Vector3.ZERO)
 	if c == Vector3.ZERO or Game.cmd_arg("oldlawn", "") != "":
 		return
 	var bins := PackedFloat32Array()
 	bins.resize(LAWN_BINS)
-	var ground := 28.0 if us > 2 else (8.5 if mtype == "crash" else 6.5)
+	var ground := 28.0 if us > 2 else ((8.5 if UfoSite.old() else 10.0) if mtype == "crash" else 6.5)
 	for i in LAWN_BINS:
 		var a := TAU * i / LAWN_BINS
 		var d := Vector3(sin(a), 0, cos(a))
@@ -898,6 +1458,10 @@ func _lawn_off() -> void:
 	for b in bins:
 		far = maxf(far, b)
 	far += 0.6
+	var furrow := us <= 2 and mtype == "crash" and not UfoSite.old()     # (the furrow's banks and clods)
+	if furrow:
+		far = maxf(far, 20.0)
+		_furrow_clear(c, info.get("ufo_r", 5.0))
 	var cut := 0
 	for n in root.get_children():
 		var mi := n as MultiMeshInstance3D
@@ -917,7 +1481,7 @@ func _lawn_off() -> void:
 			var dx: float = o.x + t.origin.x - c.x
 			var dz: float = o.z + t.origin.z - c.z
 			var i := int(fposmod(atan2(dx, dz), TAU) / TAU * LAWN_BINS) % LAWN_BINS
-			if Vector2(dx, dz).length() < bins[i] + 0.6:
+			if Vector2(dx, dz).length() < bins[i] + 0.6 or (furrow and absf(dx) < 4.2 and dz > 0.0 and dz < 19.0):
 				cut += 1
 				continue
 			xs.append(t)
@@ -1002,7 +1566,7 @@ var _shape_aabb := {}
 ## (2026-11-27 overlaptest) low parts that still count: the forks of a forklift, a door torn off a
 ## wreck and lying by it - a car or a drum used to be pushed onto them.
 const LOW_PARTS := ["v_forklift", "v_truck_wreck", "v_humvee_wreck", "v_car_burnt", "v_tractor", "v_snowmobile_wreck"]
-const VIS_PARTS := ["v_car_blue", "v_car_red", "v_car_beige", "v_radio_tower", "v_cross", "v_mil_crates", "v_stump", "v_scarecrow", "v_hay_bale", "v_drum_blue", "v_truck_wreck", "v_humvee_wreck", "v_car_burnt", "v_forklift", "v_snowmobile_wreck"]
+const VIS_PARTS := ["v_car_blue", "v_car_red", "v_car_beige", "v_car_blue_open", "v_car_red_open", "v_car_beige_open", "v_radio_tower", "v_cross", "v_mil_crates", "v_stump", "v_scarecrow", "v_hay_bale", "v_drum_blue", "v_truck_wreck", "v_humvee_wreck", "v_car_burnt", "v_forklift", "v_snowmobile_wreck"]
 var _vis_aabb := {}
 
 ## The visible outline of a model on the ground (its meshes up to 2 m; _hits shrinks it a little).
@@ -1141,6 +1705,8 @@ func _untangle() -> void:
 	for d in info["doors"]:
 		var c: Vector3 = d["c"]
 		_bucket_add(grid, Rect2(c.x - 1.0, c.z - 1.0, 2.0, 2.0))     # keep the doorways clear (2026-11-27: 1.4 m let a rock stand in a door)
+	for kc in _keep_clear:
+		_bucket_add(grid, kc)      # (2026-12-09: and the town's footpaths and driveways)
 	var size: float = info["size"]
 	# (Ari 27. 11., overlaptest: a hen-house in the hedge round the map) the edge of the map: the
 	# hedge / fence along it has no collision of its own (the border wall behind it holds)
@@ -1159,6 +1725,7 @@ func _untangle() -> void:
 		var home: Vector3 = n.position
 		var outside := not _indoors([Rect2(home.x, home.z, 0, 0)], roofs)
 		var is_car := _cars.has(n)
+		var is_wood := String(n.get_meta("prop", "")) == "woodpile"
 		var ok := false
 		for t in 14:
 			var step := 1.0 + t * 0.35
@@ -1170,6 +1737,8 @@ func _untangle() -> void:
 			rs = _rects(n)
 			if outside and _indoors(rs + [Rect2(np.x, np.z, 0, 0)], roofs):
 				continue      # (a woodpile in the hall by the stairs)
+			if is_wood and _by_door(np, 3.0):
+				continue      # (2026-12-10 passcheck town seed 1: the woodpile shoved across the front door)
 			if is_car and _by_door(np, 4.0):
 				continue      # (passcheck 2026-11-27: a car shoved in front of a door - _clear_doors tows only before this)
 			if not _hits(rs, grid):
@@ -1188,6 +1757,8 @@ func _untangle() -> void:
 			gone += 1
 	if Game.autotest() != "": print("[MAP] untangled: moved %d, removed %d of %d" % [moved, gone, _loose.size()])
 	info["untangled"] = [moved, gone]
+	_ut_grid = grid
+	_ut_roofs = roofs
 ## A parked car right in front of a door, or with crates and pallets stuck in it: towed away
 ## (the streets are laid before the houses and the yards).
 func _by_door(p: Vector3, r: float) -> bool:
@@ -1225,8 +1796,11 @@ func _prop(name: String, p: Vector3, yaw := 0.0, cover := true) -> Node3D:
 	root.add_child(n)
 	n.position = p
 	n.rotation.y = yaw
+	n.set_meta("prop", name)
 	if name.begins_with("rock_"):
 		_solid_stone(n)
+	elif name == "dune" and Game.cmd_arg("oldoutline", "") == "":
+		_solid_dune(n)
 	elif not name in ["house_roof", "window"]:
 		FitCollision.fit(n)      # 0.61: hit what you see (no walls of thin air round the props)
 	if name.begins_with("car"):
@@ -1259,6 +1833,17 @@ func _near_cross(p: Vector3, r: float) -> bool:
 			return true
 	return false
 var _stop_done := false
+# 2026-12-09 (Ari: „benzínky a parkoviště musí mít vždycky napojení na tu hlavní silnici… domy by měli
+# mít chodníky napojené na tu hlavní cestu“): in a town every house, petrol station and car park stands
+# by a street and is joined to it. _front[cell] = which side the street is on ("n" = -z, "s" = +z,
+# "w" = -x, "e" = +x); _drives[street cell] = [[sx, from, to, kind]] = a gap in that street's
+# pavement for a driveway ("drive") or where a footpath meets it ("path").
+var _front := {}
+var _drives := {}
+var _cell := Vector2i(-1, -1)
+var _main_cols: Array = []
+var _main_rows: Array = []
+var _keep_clear: Array = []      # Rect2 (x, z) of the town's footpaths and driveways: _untangle shoves nothing there
 
 # ---- (Ari 27. 11.: „Sahara, teror a byl tam trávník a domečky“, „klidně přidej další biomy“) ------
 ## The trees and bushes of the place: palms and cacti in the deserts, acacias on the dry steppe and
@@ -1605,7 +2190,10 @@ func _stone_obstacles() -> void:
 		root.add_child(ob)
 		ob.global_position = base
 		n_ob += 1
-	if Game.autotest() != "": print("[MAP] stones cut out of the paths: %d" % n_ob)
+	# (2026-12-10) and every other prop higher than a step: the paths used to lead over the cars' roofs
+	var t_o := Time.get_ticks_msec()
+	var n_pr: int = NavOutline.add_all(root) + NavOutline.add_slabs(root)
+	if Game.autotest() != "": print("[MAP] stones cut out of the paths: %d, props %d (%d ms)" % [n_ob, n_pr, Time.get_ticks_msec() - t_o])
 
 func _rel_xform(a: Node3D, top: Node3D) -> Transform3D:
 	var xf := Transform3D.IDENTITY
@@ -1683,6 +2271,7 @@ func _lay_roads(grid: Array, ux: int, uz: int) -> void:
 			if (c >= ux and c < ux + us) or c in used_c or (c - 1) in used_c or (c + 1) in used_c or absi(c - _sky_x) <= 1:
 				continue
 			used_c.append(c)
+			_main_cols.append(c)
 			for z in N:
 				if grid[c][z] == "":
 					grid[c][z] = kind + "_ns"
@@ -1692,12 +2281,99 @@ func _lay_roads(grid: Array, ux: int, uz: int) -> void:
 			var r := rng.randi_range(2, N - 1)       # (rows 0-1: the Kondor's landing place)
 			if r >= uz and r < uz + us:
 				continue
-			for x in N:
-				if grid[x][r] == "":
-					grid[x][r] = kind + "_ew"
-				elif String(grid[x][r]).ends_with("_ns"):
-					grid[x][r] = kind + "_x"
+			_main_rows.append(r)
+			_ew_line(grid, r, kind)
 			break
+	# a town: side streets every third row off the main one, so the houses inside have a street too
+	if biome == "town" and not _main_rows.is_empty() and Game.cmd_arg("oldtown", "") == "":
+		var r0: int = _main_rows[0]
+		for r in range(r0 % 3, N):
+			if r < 2 or r > N - 2 or absi(r - r0) < 3 or (r - r0) % 3 != 0 or (r >= uz and r < uz + us):
+				continue
+			_ew_line(grid, r, kind)
+
+## How a town plot must lie: 2 = by a main street (petrol station, car park), 1 = by any street (a house).
+func _needs_street(kind: String) -> int:
+	if kind in ["fuel", "parking"]:
+		return 2
+	return 1 if kind in ["house", "house2"] else 0
+
+## Which side of the plot has a street running along it ("" = none). A crossing does not count
+## (its corners are pavement, nowhere to join). n/s need an east-west street, w/e a north-south one.
+func _street_side(grid: Array, x: int, z: int, main := false, prefix := "street") -> String:
+	for side in ["n", "w", "e", "s"]:
+		var d: Vector2i = {"n": Vector2i(0, -1), "s": Vector2i(0, 1), "w": Vector2i(-1, 0), "e": Vector2i(1, 0)}[side]
+		var nx := x + d.x
+		var nz := z + d.y
+		if nx < 0 or nz < 0 or nx >= N or nz >= N:
+			continue
+		var g := String(grid[nx][nz])
+		if not g.begins_with(prefix):
+			continue
+		if side in ["n", "s"] and not g.ends_with("_ew"):
+			continue
+		if side in ["w", "e"] and not g.ends_with("_ns"):
+			continue
+		if main and not (nx in _main_cols if side in ["w", "e"] else nz in _main_rows):
+			continue
+		return side
+	return ""
+
+## The town's plan: each house, petrol station and car park gets its street side, and the street
+## learns where its pavement opens for a driveway or meets a footpath.
+## Along a street: an east-west one runs along x (the plot's own x), a north-south one along z.
+## sx: which pavement (see _street) - north-south street: -1 west, +1 east; east-west: -1 south, +1 north.
+const DRIVE := {"fuel": {"n": [1.0, 7.0], "s": [2.0, 7.5], "w": [3.5, 9.0], "e": [6.0, 11.0]},
+	"parking": {"n": [2.8, 7.2], "s": [2.8, 7.2], "w": [4.2, 7.8], "e": [4.2, 7.8]}}
+## A footpath's last point on the plot's edge: [along, side] for each house kind and street side.
+const PATH_AT := {"house": {"n": 5.6, "s": 4.1, "w": 6.0, "e": 1.5}, "house2": {"n": 5.4, "s": 3.85, "w": 0.35, "e": 0.35}}
+func _plan_fronts(grid: Array, prefix := "street") -> void:
+	for x in N:
+		for z in N:
+			var g := String(grid[x][z])
+			var need := _needs_street(g) if prefix == "street" else (2 if g == "fuel" else 0)
+			if need == 0:
+				continue
+			var side := _street_side(grid, x, z, need == 2 and prefix == "street", prefix)
+			if prefix == "street":
+				info["town_plots"].append([g, Vector2i(x, z), side])     # (for the towntest)
+			else:
+				info["fuel_front"] = side       # (the farmtest: a country petrol station joins its dirt road)
+			if side == "":
+				continue
+			_front[Vector2i(x, z)] = side
+			var d: Vector2i = {"n": Vector2i(0, -1), "s": Vector2i(0, 1), "w": Vector2i(-1, 0), "e": Vector2i(1, 0)}[side]
+			var sc := Vector2i(x, z) + d
+			var sx: int = {"n": -1, "s": 1, "w": 1, "e": -1}[side]
+			var gap: Array
+			var o := Vector2(x * BLOCK, z * BLOCK)
+			if g in DRIVE:
+				gap = [sx] + Array(DRIVE[g][side]) + ["drive"]
+				var a0: float = DRIVE[g][side][0]
+				var a1: float = DRIVE[g][side][1]
+				match side:
+					"n": _keep_clear.append(Rect2(o.x + a0, o.y - 3.4, a1 - a0, 5.4))
+					"s": _keep_clear.append(Rect2(o.x + a0, o.y + BLOCK - 2.0, a1 - a0, 5.4))
+					"w": _keep_clear.append(Rect2(o.x - 3.4, o.y + a0, 5.4, a1 - a0))
+					"e": _keep_clear.append(Rect2(o.x + BLOCK - 2.0, o.y + a0, 5.4, a1 - a0))
+			else:
+				var pts: Array = PATH_PTS[g][side]
+				for i in pts.size() - 1:
+					var pa: Vector2 = o + pts[i]
+					var pb: Vector2 = o + pts[i + 1]
+					_keep_clear.append(Rect2(minf(pa.x, pb.x) - 0.6, minf(pa.y, pb.y) - 0.6, absf(pa.x - pb.x) + 1.2, absf(pa.y - pb.y) + 1.2))
+				var a: float = PATH_AT[g][side]
+				gap = [sx, a - 0.6, a + 0.6, "path"]
+			if not _drives.has(sc):
+				_drives[sc] = []
+			_drives[sc].append(gap)
+
+func _ew_line(grid: Array, r: int, kind: String) -> void:
+	for x in N:
+		if grid[x][r] == "":
+			grid[x][r] = kind + "_ew"
+		elif String(grid[x][r]).ends_with("_ns"):
+			grid[x][r] = kind + "_x"
 
 ## A point of a north-south road piece, turned for an east-west one.
 func _rp(o: Vector3, lp: Vector3, ew: bool) -> Vector3:
@@ -1709,19 +2385,37 @@ func _rs(sz: Vector3, ew: bool) -> Vector3:
 func _street(o: Vector3, ew := false, cross := false) -> void:
 	_ground(o, "dirt")
 	var asph := Game.color_mat(Color(0.1, 0.1, 0.11))
+	asph.set_meta("snow", 0.3)      # (a driven road in the snow is slush: SnowCover)
 	for dir in ([false, true] if cross else [ew]):
 		box(_rp(o, Vector3(BLOCK / 2, 0.01, BLOCK / 2), dir), _rs(Vector3(5.0, 0.04, BLOCK), dir), asph, false)
 		if not cross:
-			box(_rp(o, Vector3(BLOCK / 2, 0.04, BLOCK / 2), dir), _rs(Vector3(0.15, 0.01, BLOCK), dir), Game.color_mat(Color(0.6, 0.6, 0.5)), false)
+			box(_rp(o, Vector3(BLOCK / 2, 0.04, BLOCK / 2), dir), _rs(Vector3(0.15, 0.01, BLOCK), dir), _line_mat(), false)
 	# pavements: along both sides, or the four corners at a crossing
 	if cross:
 		for cx in [1.2, BLOCK - 1.2]:
 			for cz in [1.2, BLOCK - 1.2]:
 				box(o + Vector3(cx, 0.08, cz), Vector3(2.4, 0.16, 2.4), Game.mat("plaster", 1.0), false)
-	else:
+	var gaps: Array = [] if cross else _drives.get(Vector2i(int(roundf(o.x / BLOCK)), int(roundf(o.z / BLOCK))), [])
+	if not cross:
 		for sx in [-1, 1]:
-			box(_rp(o, Vector3(BLOCK / 2 + sx * 3.4, 0.08, BLOCK / 2), ew), _rs(Vector3(1.6, 0.16, BLOCK), ew), Game.mat("plaster", 1.0), false)
+			# the pavement, broken where a driveway crosses it to a petrol station or a car park
+			var cuts := []
+			for gp in gaps:
+				if gp[0] == sx and gp[3] == "drive":
+					cuts.append([gp[1], gp[2]])
+					# the driveway: asphalt from the road over the pavement and the verge to the plot
+					var a0: float = gp[1]
+					var a1: float = gp[2]
+					box(_rp(o, Vector3(BLOCK / 2 + sx * 4.25, 0.012, (a0 + a1) / 2), ew), _rs(Vector3(3.5, 0.04, a1 - a0), ew), asph, false)
+			cuts.sort_custom(func(p, q): return p[0] < q[0])
+			var at := 0.0
+			for ct in cuts + [[BLOCK, BLOCK]]:
+				if ct[0] - at > 0.05:
+					box(_rp(o, Vector3(BLOCK / 2 + sx * 3.4, 0.08, (at + ct[0]) / 2), ew), _rs(Vector3(1.6, 0.16, ct[0] - at), ew), Game.mat("plaster", 1.0), false)
+				at = maxf(at, ct[1])
 	for z in ([2.5, 9.5] if not cross else [1.2]):
+		if not cross and _in_gap(gaps, 1 if z < 5 else -1, z, 0.5):
+			continue      # (no lamp in a driveway)
 		var lp := _rp(o, Vector3(BLOCK / 2 + (3.9 if z < 5 else -3.9), 0, z), ew) if not cross else o + Vector3(1.2, 0, 1.2)
 		cyl(lp + Vector3(0, 2.0, 0), 0.06, 0.08, 4.0, Game.color_mat(Color(0.15, 0.16, 0.17)), true, 6)
 		var lens := box(lp + Vector3(0, 4.0, 0), Vector3(0.4, 0.1, 0.25), Game.color_mat(Color(1.0, 0.85, 0.55), true), false)
@@ -1735,23 +2429,76 @@ func _street(o: Vector3, ew := false, cross := false) -> void:
 		l.set_meta("lens", lens)
 		info["elec_lights"].append(l)
 	# a parked car, along the street
-	if not cross and rng.randf() < 0.6:
+	if not cross and rng.randf() < 0.6 and gaps.is_empty():       # (not across a driveway or a garden gate)
 		var c := _rp(o, Vector3(BLOCK / 2 + 1.4, 0, rng.randf_range(3, 9)), ew)
 		var car := _prop(["car_blue", "car_red", "car_beige"][rng.randi() % 3], c, (PI if rng.randf() < 0.5 else 0.0) + (PI / 2 if ew else 0.0))
 		car.rotation.y += rng.randf_range(-0.15, 0.15)
-	if not cross and not _stop_done and rng.randf() < 0.5:
+	if not cross and not _stop_done and rng.randf() < 0.5 and not _in_gap(gaps, -1, 6.0, 2.5):
 		_stop_done = true
 		_prop("bus_stop", _rp(o, Vector3(BLOCK / 2 - 4.6, 0, 6.0), ew), -PI / 2 + (PI / 2 if ew else 0.0))
 	info["waypoints"].append(o + Vector3(BLOCK / 2, 0, BLOCK / 2))
 
-func _road(o: Vector3, ew := false, cross := false) -> void:
+func _in_gap(gaps: Array, sx: int, along: float, pad: float) -> bool:
+	for gp in gaps:
+		if gp[0] == sx and along > gp[1] - pad and along < gp[2] + pad:
+			return true
+	return false
+
+## A footpath from a house door to the street: thin concrete flags (no step, nothing to trip on),
+## through the given points (plot-local), out over the verge to the pavement.
+func _footpath(o: Vector3, pts: Array) -> void:
+	var m := Game.mat("concrete", 0.5)
+	for i in pts.size() - 1:
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[i + 1]
+		var mid := (a + b) / 2
+		var ln := a.distance_to(b) + 1.1
+		var size := Vector3(ln, 0.03, 1.1) if absf(a.x - b.x) > absf(a.y - b.y) else Vector3(1.1, 0.03, ln)
+		box(o + Vector3(mid.x, 0.015, mid.y), size, m, false)
+
+const PATH_PTS := {
+	"house": {"n": [Vector2(5.6, 3.0), Vector2(5.6, -1.9)], "s": [Vector2(4.1, 9.0), Vector2(4.1, 13.9)],
+		"w": [Vector2(2.0, 6.0), Vector2(-1.9, 6.0)], "e": [Vector2(5.6, 3.0), Vector2(5.6, 1.5), Vector2(13.9, 1.5)]},
+	"house2": {"n": [Vector2(5.4, 2.2), Vector2(5.4, -1.9)], "s": [Vector2(3.85, 10.2), Vector2(3.85, 13.9)],
+		"w": [Vector2(5.4, 2.2), Vector2(5.4, 0.35), Vector2(-1.9, 0.35)], "e": [Vector2(5.4, 2.2), Vector2(5.4, 0.35), Vector2(13.9, 0.35)]},     # (along the front clear of the open door)
+}
+## Firewood by the house: in the country, and in a town only on its edge (2026-12-09 Ari: „ve městě
+## se navíc pořád nachází ty boudičky se dřevem… na předměstí budiž“), never where the path runs.
+func _woodpile_ok() -> bool:
+	if biome != "town":
+		return true
+	if _front.get(_cell, "") == "e":
+		return false
+	return _cell.x <= 0 or _cell.y <= 0 or _cell.x >= N - 1 or _cell.y >= N - 1
+
+## (2026-12-10, squeeze) The last column: on that side the hedge of the map's edge runs, so the pile
+## never fitted there and _untangle shoved it at random - into the only way round the house, where
+## nobody got through. There it stands by the house's other side wall.
+func _woodpile(o: Vector3, east_x: float, west_x: float) -> void:
+	var east := _cell.x < N - 1
+	info["woodpiles"].append([_cell, _prop("woodpile", o + Vector3(east_x if east else west_x, 0, 3.2 if east else 3.55), PI / 2 if east else -PI / 2)])      # (3.55: behind the kennel / rabbit hutch in the corner)
+
+static func _line_mat() -> ShaderMaterial:
+	var lm := Game.color_mat(Color(0.6, 0.6, 0.5))
+	lm.set_meta("snow", 0.3)
+	return lm
+
+func _road(o: Vector3, ew := false, cross := false, bridge := false) -> void:
 	_ground(o, "grass")
 	for dir in ([false, true] if cross else [ew]):
 		box(_rp(o, Vector3(BLOCK / 2, 0.01, BLOCK / 2), dir), _rs(Vector3(3.5, 0.04, BLOCK), dir), Game.mat("dirt", 0.5), false)
+	var gaps: Array = [] if cross else _drives.get(Vector2i(int(roundf(o.x / BLOCK)), int(roundf(o.z / BLOCK))), [])
+	for gp in gaps:
+		# a country petrol station: a gravel driveway from the dirt road over the verge to its forecourt
+		var a0: float = gp[1]
+		var a1: float = gp[2]
+		box(_rp(o, Vector3(BLOCK / 2 + gp[0] * 3.875, 0.012, (a0 + a1) / 2), ew), _rs(Vector3(4.25, 0.04, a1 - a0), ew), Game.mat("dirt", 0.5), false)
 	if not cross:
 		for z in [2.0, 8.0]:
+			if bridge or _in_gap(gaps, -1, z, 0.6):
+				continue          # (no pole in the creek or in the driveway)
 			_prop("pole", _rp(o, Vector3(BLOCK / 2 - 2.6, 0, z), ew), PI / 2 + (PI / 2 if ew else 0.0), false)
-		if not _cross_done and rng.randf() < 0.6:
+		if not _cross_done and rng.randf() < 0.6 and not bridge and not _in_gap(gaps, 1, BLOCK / 2 + 3.5, 1.2):
 			_cross_done = true
 			# (not by the stranded convoy: the lorries stand on the road and reach 3 m to the side)
 			if site != "convoy":
@@ -1790,6 +2537,63 @@ const SCARS := {
 }
 const ONE_OFF := {"farm": ["silo", "radio_tower"], "town": ["radio_tower"], "industrial": ["radio_tower", "radar_dish"],
 	"desert": ["radar_dish", "radio_tower"], "polar": ["radar_dish", "radio_tower"], "mountain": ["radio_tower"], "forest": ["radio_tower"]}
+## The silo stands by the farmstead (2026-12-09 Ari: „silo by určitě nestálo uprostřed pole"): in
+## a plot right next to the barn (or a farmhouse), close to the shared edge - or nowhere.
+func _farm_silo(grid: Array) -> int:
+	var spots := []
+	for pass_i in 2:
+		for x in N:
+			for z in range(2, N):
+				if not grid[x][z] in ["meadow", "pasture", "field", "garden"]:
+					continue
+				for d in [Vector2i(0, -1), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(1, 0)]:
+					var n: Vector2i = Vector2i(x, z) + d
+					if n.x < 0 or n.y < 0 or n.x >= N or n.y >= N:
+						continue
+					var g := String(grid[n.x][n.y])
+					if g == "barn" or (pass_i == 1 and g in ["house", "house2"]):
+						spots.append([Vector2i(x, z), d])
+		if not spots.is_empty():
+			break
+	if spots.is_empty():
+		return 0
+	# a meadow or a pasture first, a field only if there is nothing else
+	var best := []
+	for sp in spots:
+		if grid[sp[0].x][sp[0].y] != "field":
+			best.append(sp)
+	if best.is_empty():
+		best = spots
+	var start := rng.randi() % best.size()
+	var c := Vector2i(-1, -1)
+	var d2 := Vector2i.ZERO
+	var p := Vector3.ZERO
+	for k in best.size():
+		var pick: Array = best[(start + k) % best.size()]
+		for slide in [0.0, -3.0, 3.0]:
+			var cd: Vector2i = pick[1]
+			var q: Vector3 = Vector3(pick[0].x * BLOCK + BLOCK / 2, 0, pick[0].y * BLOCK + BLOCK / 2) + Vector3(cd.x, 0, cd.y) * (BLOCK / 2 - 3.4) + Vector3(cd.y, 0, cd.x) * slide
+			if _clear_of_props(q, 3.6):
+				c = pick[0]
+				d2 = cd
+				p = q
+				break
+		if c.x >= 0:
+			break
+	if c.x < 0:
+		return 0
+	_prop("silo", p, rng.randf() * TAU)
+	info["silo"] = [p, c, c + d2]
+	grid[c.x][c.y] = "landmark"
+	return 1
+
+## Nothing already standing within r of p (a tractor parked off the barn's side door, a tree...).
+func _clear_of_props(p: Vector3, r: float) -> bool:
+	for n in _loose:
+		if is_instance_valid(n) and Vector2((n as Node3D).position.x - p.x, (n as Node3D).position.z - p.z).length() < r + (1.6 if String((n as Node3D).get_meta("prop", "")) in ["tractor", "car_blue", "car_red", "car_beige", "truck_wreck", "car_burnt"] else 0.4):
+			return false
+	return true
+
 func _war_scars(grid: Array, params: Dictionary) -> void:
 	if biome == "base" and mtype == "base":
 		return
@@ -1840,7 +2644,16 @@ func _war_scars(grid: Array, params: Dictionary) -> void:
 			while rng.randf() < chance and n < 2:
 				var k: String = kinds[rng.randi() % kinds.size()]
 				var p := _jit(o, 2.5)
-				_prop(k, p, rng.randf() * TAU, k != "crater")
+				var kyaw := rng.randf() * TAU
+				if g == "garden" and k in ["rubble", "debris"]:
+					# (2026-12-10, squeeze: a 4 m heap across the allotment's beds, between the shed and
+					# the hedge, shut the way through - there is no room for it here; the same draws)
+					if k == "debris":
+						rng.randf()
+					n += 1
+					chance *= 0.5
+					continue
+				_prop(k, p, kyaw, k != "crater")
 				if k in ["car_burnt", "debris", "truck_wreck"] and rng.randf() < 0.35:
 					_smolder(p + Vector3(0, 0.2, 0))
 				n += 1
@@ -1849,6 +2662,9 @@ func _war_scars(grid: Array, params: Dictionary) -> void:
 	# a landmark or two: a silo, a mast, a tracking dish (once each, if there is room)
 	for k in ONE_OFF.get(biome, []):
 		if rng.randf() < 0.55:
+			if k == "silo" and Game.cmd_arg("oldsilo", "") == "":
+				placed += _farm_silo(grid)
+				continue
 			for t in 20:
 				var x := rng.randi_range(0, N - 1)
 				var z := rng.randi_range(2, N - 1)
@@ -2213,6 +3029,31 @@ func _under_ramp(sb: Node3D, size: Vector3) -> void:
 		root.add_child(fb)
 		fb.position = Vector3(mid.x, (floor_y + top) / 2.0, mid.z)
 		fb.rotation.y = yaw
+	# (2026-12-10: a Bijec stood 8 s by the stairs in a house) the bake steps over half a metre, so the
+	# paths climbed onto the flight from its side, where it is too high for anybody. A thin strip along
+	# both sides of the lower part keeps them off: one goes up from the foot of the stairs.
+	if NavOutline.old():
+		return
+	var dir := flat.normalized()
+	var across := Vector3(dir.z, 0, -dir.x)
+	var d0 := flat.length() * clampf(0.28 / rise, 0.0, 1.0)
+	var d1 := flat.length() * clampf(1.2 / rise, 0.0, 1.0)
+	for sd in [-1.0, 1.0]:
+		var ob := NavigationObstacle3D.new()
+		ob.name = "Outline"
+		ob.avoidance_enabled = false
+		ob.affect_navigation_mesh = true
+		ob.carve_navigation_mesh = true
+		ob.height = 1.8
+		var in_: Vector3 = across * sd * (size.x / 2.0 - 0.08)
+		var out_: Vector3 = across * sd * (size.x / 2.0 + 0.24)
+		var ring := PackedVector3Array([dir * d0 + in_, dir * d1 + in_, dir * d1 + out_, dir * d0 + out_])
+		if sd < 0.0:
+			ring.reverse()
+		ob.vertices = ring
+		ob.set_meta("under_ramp", true)
+		root.add_child(ob)
+		ob.position = Vector3(lo.x, floor_y - 0.1, lo.z)
 
 ## 0.72.5 (Ari: „když vylezu na střechu, začne to hrozně padat v FPS“): the roof used to collide
 ## with its whole mesh - 8 000 triangles of overlapping tiles. A merc standing on it touched dozens
@@ -2379,7 +3220,8 @@ func _house(o: Vector3) -> void:
 	var well_yaw := rng.randf() * TAU
 	if biome not in ["town", "industrial", "base"]:          # (0.72.3) a well only in the country, not in a town street
 		_prop("well", o + Vector3(1.0, 0, 10.9), well_yaw)
-	_prop("woodpile", o + Vector3(11.45, 0, 3.2), PI / 2)     # (0.70: off the middle - it is solid now and stood in the next house's side door; 0.72.1 a bit further, its loose logs reached the door; 2026-11-26 the chopping block and chips reached into the wall, so the map shifted it - sometimes into the house)
+	if _woodpile_ok():
+		_woodpile(o, 11.45, 0.85)     # (0.70: off the middle - it is solid now and stood in the next house's side door; 0.72.1 a bit further, its loose logs reached the door; 2026-11-26 the chopping block and chips reached into the wall, so the map shifted it - sometimes into the house)
 	# (0.72.3: hens only in the country - no hen house in a town or an army base)
 	if rng.randf() < 0.5 or biome in ["town", "industrial", "base"]:
 		_prop("laundry", o + Vector3(6.5, 0, 10.9), 0.0, false)
@@ -2429,6 +3271,8 @@ func _house(o: Vector3) -> void:
 	info["waypoints"].append(c + Vector3(2, 0, 3))
 	info["waypoints"].append(c + Vector3(6, 0, 1.5))
 	info["vip_spots"].append(c + Vector3(5.4, 0.3, 3.9))      # by the sofa, not in it
+	if _front.has(_cell):
+		_footpath(o, PATH_PTS["house"][_front[_cell]])
 
 ## The village green: the chapel, a lamp, the bus stop, a cross.
 func _chapel(o: Vector3) -> void:
@@ -2539,7 +3383,20 @@ func _hedge(a: Vector3, length: float, along_x: bool) -> void:
 		var mid := seg + l / 2
 		var h := rng.randf_range(1.3, 1.8)
 		var p := a + (Vector3(mid, h / 2, 0) if along_x else Vector3(0, h / 2, mid))
-		box(p, Vector3(l, h, 0.9) if along_x else Vector3(0.9, h, l), m)
+		var bsize := Vector3(l, h, 0.9) if along_x else Vector3(0.9, h, l)
+		# (Ari 10. 12.: „myslel jsem i ty dlouhé živé ploty“) each stretch of the hedge is one thing that
+		# can be shot through, torn and burnt (Wreck "hedge"): its block and lumps under one node at
+		# its foot (the rng draws as before, the map stays the same)
+		var hold: Node3D = null
+		if not capturing:
+			hold = Node3D.new()
+			hold.name = "Hedge"
+			root.add_child(hold)
+			hold.position = Vector3(p.x, a.y, p.z)
+			hold.set_meta("hedge", bsize)
+			_into = hold
+		box(p - hold.position if hold else p, bsize, m)
+		_into = null
 		# a lumpy top and sides: the hedge is not cut quite straight
 		var n := maxi(2, int(l / 0.8))
 		for k in n:
@@ -2552,8 +3409,13 @@ func _hedge(a: Vector3, length: float, along_x: bool) -> void:
 			sm.rings = 4
 			bm.mesh = sm
 			bm.material_override = m
-			root.add_child(bm)
-			bm.position = a + (Vector3(u, h - 0.1, rng.randf_range(-0.12, 0.12)) if along_x else Vector3(rng.randf_range(-0.12, 0.12), h - 0.1, u))
+			var lp := a + (Vector3(u, h - 0.1, rng.randf_range(-0.12, 0.12)) if along_x else Vector3(rng.randf_range(-0.12, 0.12), h - 0.1, u))
+			if hold:
+				hold.add_child(bm)
+				bm.position = lp - hold.position
+			else:
+				root.add_child(bm)
+				bm.position = lp
 		seg += l + (rng.randf_range(0.9, 1.5) if rng.randf() < 0.35 else 0.0)    # gaps to slip through
 		_cover(p + (Vector3(0, -h / 2, 1.0) if along_x else Vector3(1.0, -h / 2, 0)))
 
@@ -2615,7 +3477,8 @@ func _house2(o: Vector3) -> void:
 	_kitchen(c + Vector3(0.45, 0.1, 5.0), false, 2.0)
 	_rug(c + Vector3(2.0, 0, 2.2), Vector2(2.6, 1.8), Color(0.25, 0.3, 0.5))
 	_rug(up + Vector3(3.0, 0.0, 5.8), Vector2(2.0, 1.4), Color(0.5, 0.35, 0.2))
-	_prop("woodpile", o + Vector3(11.7, 0, 3.2), PI / 2)     # (0.70: off the middle; 2026-11-26 Ari „dřevo u schodů“: at 11.2 the chopping block reached through the wall by the stairs, the map shifted the pile and it could land in the hall by the stairs)
+	if _woodpile_ok():
+		_woodpile(o, 11.7, 0.7)     # (0.70: off the middle; 2026-11-26 Ari „dřevo u schodů“: at 11.2 the chopping block reached through the wall by the stairs, the map shifted the pile and it could land in the hall by the stairs)
 	_cover(c + Vector3(3.6, 0, -1.0)); _cover(c + Vector3(1.0, 0, 1.0)); _cover(up + Vector3(2.0, 0.1, 1.0)); _cover(up + Vector3(6.0, 0.1, 5.5))
 	info["waypoints"].append(c + Vector3(2, 0, 3))
 	info["waypoints"].append(up + Vector3(3, 0.1, 5.5))
@@ -2623,6 +3486,8 @@ func _house2(o: Vector3) -> void:
 	info["vip_spots"].append(up + Vector3(1.5, 0.3, d - 1.2))
 	if info["house"] == Vector3.ZERO:
 		info["house"] = c + Vector3(3.6, 0, -1.5)
+	if _front.has(_cell):
+		_footpath(o, PATH_PTS["house2"][_front[_cell]])
 
 ## A burnt-out house: broken walls of every height, rubble, no roof. Good cover, bad memories.
 func _ruin(o: Vector3) -> void:
@@ -2675,6 +3540,28 @@ func _ruin(o: Vector3) -> void:
 	info["vip_spots"].append(c + Vector3(1.2, 0.3, d - 1.2))
 	info["waypoints"].append(c + Vector3(w / 2, 0, d / 2))
 
+## (2026-12-09) An empty vegetable bed in winter: three ridges of dug soil (the snow settles on them,
+## SnowCover) and a few dry stalks and stumps of the cabbages. Its own random numbers, so the map's stay.
+func _winter_bed(bp: Vector3, i: int) -> void:
+	var wr := RandomNumberGenerator.new()
+	wr.seed = hash(Vector3i(roundi(bp.x * 10.0), i, roundi(bp.z * 10.0)))
+	var soil := Game.mat("dirt", 1.0)
+	for r in 3:
+		var rz := -0.45 + r * 0.45
+		# a ridge: a low rounded hump of earth along the bed (two boxes, the top one narrower)
+		_deco(box(bp + Vector3(0, 0.33, rz), Vector3(1.86, 0.07, 0.3), soil, false), [])
+		_deco(box(bp + Vector3(0, 0.38, rz), Vector3(1.8, 0.05, 0.17), soil, false), [])
+	var dry := [Game.color_mat(Color(0.33, 0.27, 0.18)), Game.color_mat(Color(0.25, 0.21, 0.15)), Game.color_mat(Color(0.4, 0.34, 0.24))]
+	for k in wr.randi_range(3, 6):
+		var sp := bp + Vector3(wr.randf_range(-0.85, 0.85), 0.36, -0.45 + wr.randi_range(0, 2) * 0.45 + wr.randf_range(-0.06, 0.06))
+		var tall := wr.randf_range(0.12, 0.34)
+		var st := box(sp + Vector3(0, tall / 2, 0), Vector3(0.022, tall, 0.022), dry[k % 3], false, wr.randf() * PI)
+		st.rotation.x = wr.randf_range(-0.35, 0.35)
+		st.rotation.z = wr.randf_range(-0.35, 0.35)
+		if wr.randf() < 0.45:
+			# an old cabbage stump: a squat dark knob
+			box(sp + Vector3(0.05, 0.04, 0.0), Vector3(0.07, 0.08, 0.07), dry[1], false, wr.randf() * PI)
+
 ## A garden: shed, vegetable beds, a hedge and a picket fence.
 func _garden(o: Vector3) -> void:
 	if terrain == "desert":
@@ -2684,8 +3571,11 @@ func _garden(o: Vector3) -> void:
 	_grass(o, 500)
 	var s := o + Vector3(1.0, 0, 1.0)
 	var pl := Game.mat("planks", 1.0)
-	_wall(s, 3.2, true, 2.3, pl, [[1.1, 2.0]], "wood")
-	_wall(s + Vector3(0, 0, 2.6), 3.2, true, 2.3, pl, [], "wood")
+	# (2026-12-10) in the first row the shed's door looked at the edge of the map from 1 m away: nobody
+	# got in (a hiding place and a piece of the paths cut off) - there the door is on the garden's side
+	var back_door := _cell.y == 0 and not capturing
+	_wall(s, 3.2, true, 2.3, pl, [] if back_door else [[1.1, 2.0]], "wood")
+	_wall(s + Vector3(0, 0, 2.6), 3.2, true, 2.3, pl, [[1.1, 2.0]] if back_door else [], "wood")
 	_wall(s, 2.6, false, 2.3, pl, [], "wood")
 	_wall(s + Vector3(3.2, 0, 0), 2.6, false, 2.3, pl, [[0.8, 1.6, 1.0]], "wood")
 	box(s + Vector3(1.6, 2.35, 1.3), Vector3(3.6, 0.1, 3.0), Game.mat("roof", 1.0), false)
@@ -2695,6 +3585,14 @@ func _garden(o: Vector3) -> void:
 		box(bp + Vector3(0, 0.15, 0), Vector3(2.0, 0.3, 1.4), Game.mat("dirt", 1.0), false)
 		for sx in [-1.0, 1.0]:
 			box(bp + Vector3(sx * 1.02, 0.17, 0), Vector3(0.05, 0.34, 1.46), Game.mat("planks", 1.0), false)
+		if terrain == "snow" and Game.cmd_arg("oldsnow", "") != "1":
+			# (2026-12-09, Ari: „záhony budou prázdné, když je sníh“) winter: the beds are dug over and
+			# empty - ridges of frozen soil under the snow, a few dry stalks left from the autumn
+			for r in 3:
+				for k in 5:
+					rng.randf_range(0.1, 0.17)      # (the same draws: the rest of the map stays as it was)
+			_winter_bed(bp, i)
+			continue
 		for r in 3:
 			for k in 5:
 				var pm := MeshInstance3D.new()
@@ -2740,6 +3638,137 @@ func _orchard(o: Vector3) -> void:
 	if rng.randf() < 0.5:
 		_hedge(o + Vector3(0.3, 0, 0.4), 11.4, true)
 	info["waypoints"].append(o + Vector3(BLOCK / 2, 0, BLOCK / 2))
+
+## The creek (2026-12-09 Ari: „občas jsou na mapě potůčky… přes každý vede most a nedává to smysl,
+## měl by stejně jako silnice vést od okraje k okraji mapy a most jen tam, kde dává smysl. Může se na
+## něj napojovat prašná cesta"): one line of water from edge to edge, across the dirt road; a bridge
+## only where the road crosses it (a road is laid if there is none, so there is a way over).
+const STREAM_CHANCE := {"forest": 0.85, "mountain": 0.7, "farm": 0.4}
+func _lay_stream(grid: Array, ux: int, uz: int) -> void:
+	if terrain == "desert" or not STREAM_CHANCE.has(biome) or site == "convoy":
+		return
+	if rng.randf() >= float(STREAM_CHANCE[biome]):
+		return
+	# across the road: a road running north-south → the creek runs east-west (a row), and back
+	var ew := not _main_cols.is_empty() or (_main_rows.is_empty() and rng.randf() < 0.5)
+	var lines := []
+	for i in N:
+		if ew:
+			if i < 2 or (i >= uz and i < uz + us) or i in _main_rows or (i - 1) in _main_rows or (i + 1) in _main_rows:
+				continue
+		else:
+			if (i >= ux and i < ux + us) or absi(i - _sky_x) <= 1 or i in _main_cols or (i - 1) in _main_cols or (i + 1) in _main_cols:
+				continue
+		var ok := true
+		for j in N:
+			var g := String(grid[j][i] if ew else grid[i][j])
+			if g != "" and g != ("road_ns" if ew else "road_ew"):
+				ok = false
+				break
+		if ok:
+			lines.append(i)
+	if lines.is_empty():
+		return
+	var at: int = lines[rng.randi() % lines.size()]
+	var crossed := false
+	for j in N:
+		var cell := Vector2i(j, at) if ew else Vector2i(at, j)
+		if String(grid[cell.x][cell.y]).begins_with("road"):
+			grid[cell.x][cell.y] = "bridge_ns" if ew else "bridge_ew"
+			crossed = true
+		else:
+			grid[cell.x][cell.y] = "stream_ew" if ew else "stream_ns"
+	info["stream"] = [ew, at]
+	if crossed:
+		return
+	# no road over it yet: a dirt road from edge to edge, crossing it on a bridge
+	var roads := []
+	for i in N:
+		if ew:
+			if (i >= ux and i < ux + us) or absi(i - _sky_x) <= 1:
+				continue
+		else:
+			if i < 2 or (i >= uz and i < uz + us) or absi(i - at) <= 1:
+				continue
+		var ok2 := true
+		for j in N:
+			var g2 := String(grid[i][j] if ew else grid[j][i])
+			if not g2 in ["", "stream_ew", "stream_ns"]:
+				ok2 = false
+				break
+		if ok2:
+			roads.append(i)
+	if roads.is_empty():
+		return
+	var r: int = roads[rng.randi() % roads.size()]
+	for j in N:
+		var cell2 := Vector2i(r, j) if ew else Vector2i(j, r)
+		var g3 := String(grid[cell2.x][cell2.y])
+		if g3.begins_with("stream"):
+			grid[cell2.x][cell2.y] = "bridge_ns" if ew else "bridge_ew"
+		else:
+			grid[cell2.x][cell2.y] = "road_ns" if ew else "road_ew"
+	if ew:
+		_main_cols.append(r)
+	else:
+		_main_rows.append(r)
+
+## A block of the creek line: grass, the water through the middle (so the blocks join), stones,
+## reeds, now and then a tree on the bank.
+func _creek_cell(o: Vector3, along_x: bool) -> void:
+	_ground(o, "grass")
+	_creek(o, along_x, false)
+	if rng.randf() < 0.45:
+		_tree(o + (Vector3(rng.randf_range(1, 11), 0, BLOCK / 2 + (4.0 if rng.randf() < 0.5 else -4.0)) if along_x else Vector3(BLOCK / 2 + (4.0 if rng.randf() < 0.5 else -4.0), 0, rng.randf_range(1, 11))), ["tree_birch", "tree_oak2"])
+	if terrain != "snow":
+		_grass(o, 700, "dry", 0.8, 1.6)
+	info["waypoints"].append(o + (Vector3(BLOCK / 2, 0, BLOCK / 2 + 3.5) if along_x else Vector3(BLOCK / 2 + 3.5, 0, BLOCK / 2)))
+
+func _creek(o: Vector3, along_x: bool, road: bool) -> void:
+	var mid := BLOCK / 2
+	var wpos := o + (Vector3(BLOCK / 2, 0.035, mid) if along_x else Vector3(mid, 0.035, BLOCK / 2))
+	box(wpos, Vector3(BLOCK, 0.02, 2.6) if along_x else Vector3(2.6, 0.02, BLOCK), Game.mat("water", 0.4, Color(0.02, 0.05, 0.06)), false)
+	box(wpos - Vector3(0, 0.02, 0), Vector3(BLOCK, 0.02, 3.4) if along_x else Vector3(3.4, 0.02, BLOCK), Game.mat("dirt", 0.5), false)
+	for i in (5 if road else 9):
+		var t := rng.randf_range(0.5, BLOCK - 0.5)
+		if road and absf(t - BLOCK / 2) < 3.2:
+			t = BLOCK / 2 + signf(t - BLOCK / 2 + 0.01) * rng.randf_range(3.4, 5.5)      # (off the road and the bridge)
+		var side := 1.6 if rng.randf() < 0.5 else -1.6
+		var p := o + (Vector3(t, 0, mid + side) if along_x else Vector3(mid + side, 0, t))
+		var r := rng.randf_range(0.2, 0.6)
+		_rock(p, r, r > 0.4)
+	for i in rng.randi_range(2, 4):
+		var t2 := rng.randf_range(0.8, BLOCK - 0.8)
+		if road and absf(t2 - BLOCK / 2) < 3.2:
+			continue
+		var side2 := 1.45 if rng.randf() < 0.5 else -1.45
+		_prop("reeds", o + (Vector3(t2, 0, mid + side2) if along_x else Vector3(mid + side2, 0, t2)), rng.randf() * TAU, false)
+	# the murmur: on every other block of the line (ZVUK: "creek" when Ari has it - till then soft rain)
+	var c := Vector2i(int(roundf(o.x / BLOCK)), int(roundf(o.z / BLOCK)))
+	if (c.x + c.y) % 2 == 0 or road:
+		info["sounds"].append({"name": "creek" if ResourceLoader.exists("res://assets/sounds/creek.wav") else "rain", "pos": wpos, "db": -26.0})
+
+## Where the dirt road meets the creek: a wooden road bridge (low, no step to trip on) with rails.
+func _bridge(o: Vector3, road_ew: bool) -> void:
+	_road(o, road_ew, false, true)
+	_creek(o, not road_ew, true)
+	# the road runs along z (north-south road) or x; the deck spans the water across it
+	var c := o + Vector3(BLOCK / 2, 0, BLOCK / 2)
+	var span := 4.6         # along the road (2.6 m of water + the banks)
+	var wide := 4.0
+	var pl := Game.mat("planks", 1.0)
+	box(c + Vector3(0, 0.085, 0), Vector3(wide, 0.17, span) if not road_ew else Vector3(span, 0.17, wide), pl)
+	for k in 2:
+		# the ramps on and off: a thin board each end, so the deck has no edge
+		var e := (span / 2 + 0.35) * (1 if k == 0 else -1)
+		box(c + (Vector3(0, 0.04, e) if not road_ew else Vector3(e, 0.04, 0)), Vector3(wide, 0.08, 0.7) if not road_ew else Vector3(0.7, 0.08, wide), pl)
+	for sd in [-1.0, 1.0]:
+		var rp := Vector3(sd * (wide / 2 - 0.08), 0, 0) if not road_ew else Vector3(0, 0, sd * (wide / 2 - 0.08))
+		box(c + rp + Vector3(0, 0.95, 0), Vector3(0.1, 0.1, span) if not road_ew else Vector3(span, 0.1, 0.1), pl)
+		for q in [-1.0, 0.0, 1.0]:
+			var pp := Vector3(0, 0, q * (span / 2 - 0.1)) if not road_ew else Vector3(q * (span / 2 - 0.1), 0, 0)
+			box(c + rp + pp + Vector3(0, 0.55, 0), Vector3(0.12, 0.8, 0.12), pl)
+	info["bridges"] = info.get("bridges", []) + [c]
 
 ## A creek across the block: dark water, stones on the banks, reeds, a plank footbridge.
 func _stream(o: Vector3) -> void:
@@ -3487,13 +4516,21 @@ func _park(o: Vector3) -> void:
 func _parking(o: Vector3) -> void:
 	_ground(o, "asphalt")
 	var line := Game.color_mat(Color(0.85, 0.85, 0.8))
+	var fr: String = _front.get(_cell, "")      # (2026-12-09: the way in from the main street)
+	var open_row := 1.8 if fr == "n" else (10.2 if fr == "s" else -1.0)
 	for row in [1.8, 10.2]:
 		for k in 6:
-			box(o + Vector3(0.6 + k * 2.2, 0.04, row), Vector3(0.1, 0.01, 3.4), line, false)
+			var gate: bool = row == open_row and k in [1, 2]
+			if not (row == open_row and k == 2):
+				box(o + Vector3(0.6 + k * 2.2, 0.04, row), Vector3(0.1, 0.01, 3.4), line, false)
+			if gate:
+				continue
 			if k < 5 and rng.randf() < 0.6:
 				var cp := o + Vector3(1.7 + k * 2.2, 0, row)
 				_prop(["car_blue", "car_red", "car_beige"][rng.randi() % 3], cp, (0.0 if row < 5 else PI) + rng.randf_range(-0.08, 0.08))
 	for lp in [Vector3(1.0, 0, 6.0), Vector3(11.0, 0, 6.0)]:
+		if (fr == "w" and lp.x < 5) or (fr == "e" and lp.x > 5):
+			continue
 		cyl(o + lp + Vector3(0, 2.5, 0), 0.07, 0.09, 5.0, Game.color_mat(Color(0.2, 0.2, 0.22)), true, 6)
 		var lens := box(o + lp + Vector3(0, 5.0, 0), Vector3(0.6, 0.1, 0.3), Game.color_mat(Color(1.0, 0.9, 0.7), true), false)
 		var l := OmniLight3D.new()
@@ -3512,6 +4549,8 @@ func _parking(o: Vector3) -> void:
 	box(o + Vector3(7.0, 1.0, 5.47), Vector3(0.2, 0.12, 0.02), Game.color_mat(Color(0.2, 0.6, 0.3), true), false)
 	for row in [1.8, 10.2]:
 		for k in 5:
+			if row == open_row and k in [1, 2]:
+				continue
 			box(o + Vector3(1.7 + k * 2.2, 0.06, row + (1.4 if row < 5 else -1.4)), Vector3(1.0, 0.12, 0.2), Game.mat("concrete", 0.5), false)   # wheel stops
 	info["waypoints"].append(o + Vector3(6.0, 0, 4.0))
 	info["waypoints"].append(o + Vector3(6.0, 0, 8.0))
@@ -3642,6 +4681,24 @@ func _solid_mesh(n: Node3D) -> void:
 			if (cs as CollisionShape3D).shape is ConcavePolygonShape3D:
 				((cs as CollisionShape3D).shape as ConcavePolygonShape3D).backface_collision = true
 
+const NavOutline := preload("res://scripts/nav_outline.gd")
+func _prune_paths() -> void:
+	var t0 := Time.get_ticks_msec()
+	var nmesh: NavigationMesh = nav.navigation_mesh
+	var gone: int = NavOutline.prune(nmesh, NavOutline.link_ends(root), float(nav.get_meta("island", NavOutline.ISLAND)))
+	if gone > 0:
+		nav.navigation_mesh = null
+		nav.navigation_mesh = nmesh
+	var shut: int = NavOutline.prune_cover(nmesh, info["cover"])
+	if Game.autotest() != "": print("[MAP] islands of the paths: %d pieces gone of %d, hiding places nobody fits into: %d (%d ms)" % [gone, nmesh.get_polygon_count() + gone, shut, Time.get_ticks_msec() - t0])
+
+## (2026-12-10) A dune is solid just as you see it, a slope to walk up. The fitted pieces were slices
+## with upright edges 30-40 cm high: aliens (and the merc) ran into a wall nobody could see.
+func _solid_dune(n: Node3D) -> void:
+	for sb in n.find_children("*", "StaticBody3D", true, false):
+		sb.free()
+	_solid_mesh(n)
+
 ## 0.70 (Ari: „protékají dílky“): the transport's outside is solid as you see it - the boxes only
 ## made the cabin, you walked into the nose, the wings' roots and the engine pods. Every
 ## triangle of the hull except those of the cabin (the boxes and the open ramp side stay as they
@@ -3678,16 +4735,18 @@ func _ufo(center: Vector3) -> void:
 	info["ufo"] = center
 	var crashed := mtype == "crash"
 	if crashed:
-		# scorched crash furrow
-		box(center + Vector3(0, 0.03, 7), Vector3(5, 0.04, 14), Game.mat("scorch"), false)
-		cyl(center + Vector3(0, 0.01, 0), 8.5, 8.5, 0.02, Game.mat("scorch"), false, 12)
+		# scorched crash furrow (2026-12-09: UfoSite draws it - ragged scorch, banks of earth, smoke)
+		if UfoSite.old():
+			box(center + Vector3(0, 0.03, 7), Vector3(5, 0.04, 14), Game.mat("scorch"), false)
+			cyl(center + Vector3(0, 0.01, 0), 8.5, 8.5, 0.02, Game.mat("scorch"), false, 12)
 		# plates torn off on the way down, stuck in the furrow
 		for k in 4:
 			var pz := rng.randf_range(10.0, 18.0)
 			box(center + Vector3(rng.randf_range(-2.0, 2.0), 0.3, pz), Vector3(rng.randf_range(0.8, 1.6), 0.08, rng.randf_range(1.0, 2.0)), Game.mat("ufo_hull", 0.5), true, rng.randf() * PI).rotation.x = rng.randf_range(0.3, 0.55)   # (0.62: not steeper than you can stand on)
 	else:
 		# landed: pressed ground under a violet landing light
-		cyl(center + Vector3(0, 0.02, 0), 6.5, 6.5, 0.04, Game.mat("hay", 0.8), false, 16)
+		if UfoSite.old():
+			cyl(center + Vector3(0, 0.02, 0), 6.5, 6.5, 0.04, Game.mat("hay", 0.8), false, 16)
 		var down := SpotLight3D.new()
 		down.light_color = Color(0.7, 0.5, 1.0)
 		down.light_energy = 3.0
@@ -3709,7 +4768,13 @@ func _ufo(center: Vector3) -> void:
 	u.position = center
 	u.rotation = Vector3(0.0, yaw, 0.0)
 	var r: float = {"scout": 5.0, "raider": 7.0, "harvester": 10.0}[kind]
+	info["ufo_r"] = r
 	_ufo_shell(u, kind, r)
+	if not UfoSite.old():
+		if crashed:
+			UfoSite.crash_small(self, center, r)
+		else:
+			UfoSite.landed_small(self, center, r)
 	var xf: Transform3D = u.transform
 	for c in u.get_children():
 		var nm := String(c.name)
@@ -3827,7 +4892,8 @@ func _big_ufo(center: Vector3) -> void:
 			Vector2i(0, 1): "power", Vector2i(-1, 1): "lab", Vector2i(1, 1): "teleport"}
 		upper = {Vector2i(-1, 0): "cargo", Vector2i(1, 0): "lab"}
 	# the hull's shadow on the ground, scorched grass around
-	cyl(center + Vector3(0, 0.01, 0), 28.0, 28.0, 0.02, Game.mat("scorch"), false, 24)
+	if UfoSite.old():
+		cyl(center + Vector3(0, 0.01, 0), 28.0, 28.0, 0.02, Game.mat("scorch"), false, 24)
 	for k in plan:
 		var cp := center + Vector3(k.x * SEC_S, 0, k.y * SEC_S)
 		var open := []
@@ -3851,6 +4917,7 @@ func _big_ufo(center: Vector3) -> void:
 		var hub_door := center + up_y + Vector3(k.x, 0, k.y) * SEC_R
 		_passage(hub_door, Vector3(k.x, 0, k.y))
 	_giant_hull(center, upper)
+	var fires := []
 	if mtype == "crash":
 		# shot down (0.56: the giants fly now): fires along the skirt, torn plates, the lights inside flicker
 		for i in 6:
@@ -3864,6 +4931,7 @@ func _big_ufo(center: Vector3) -> void:
 			var hull_r := 23.0 / pow(pow(absf(dir.x), 4.0) + pow(absf(dir.z), 4.0), 0.25) * 1.04
 			var fp := center + dir * (hull_r + rng.randf_range(2.5, 4.5))
 			_crash_fire(fp)
+			fires.append(fp)
 			var side := Vector3(dir.z, 0, -dir.x)
 			box(fp + dir * rng.randf_range(0.8, 2.5) + side * rng.randf_range(-2, 2) + Vector3(0, 0.3, 0), Vector3(rng.randf_range(1.2, 2.4), 0.1, rng.randf_range(1.0, 2.0)),
 				Game.mat("ufo_hull", 0.5), true, rng.randf() * PI).rotation.x = rng.randf_range(0.25, 0.5)
@@ -3871,6 +4939,8 @@ func _big_ufo(center: Vector3) -> void:
 			if l is OmniLight3D and (l as Node3D).position.distance_to(center) < 30.0 and rng.randf() < 0.5:
 				l.set_meta("flicker", true)
 				info["lights"].append(l)
+	if not UfoSite.old():
+		UfoSite.giant(self, center, fires)
 	var door := center + Vector3(0, 0, -SEC_S - SEC_R - 1.5)
 	info["ufo_door"] = door
 	info["waypoints"].append(door)
@@ -4343,7 +5413,10 @@ func _borders() -> void:
 	for p in [[Vector3(s / 2, 2, -0.5), Vector3(s, 4, 1)], [Vector3(s / 2, 2, s + 0.5), Vector3(s, 4, 1)],
 			[Vector3(-0.5, 2, s / 2), Vector3(1, 4, s)], [Vector3(s + 0.5, 2, s / 2), Vector3(1, 4, s)]]:
 		# (0.69: the edge of the map - nobody climbs on top of it and walks out; player.mantle_spot)
-		box(p[0], p[1], m).set_meta("border", true)
+		var bd := box(p[0], p[1], m)
+		bd.set_meta("border", true)
+		if m == Game.mat("leaves", 0.4) and not capturing:
+			bd.set_meta("edge_hedge", p[1])     # (10. 12.) the hedge round the map: shot holes only (Wreck "edge")
 
 
 # ---- 0.7x nové typy misí: what lies in the middle instead of the UFO --------------------------

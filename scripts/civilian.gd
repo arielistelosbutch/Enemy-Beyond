@@ -15,6 +15,8 @@ var dead := false
 var infected := false
 var cowering := false
 var saved := false
+## (0.73) jde za vojákem do lodi / je zachráněný (host, synchronizováno): nekřičí strachy, jen běží
+var following := false
 var terror := 0.0          # (0.72) 0 calm .. 1 out of his mind: how long a soldier has to talk him round
 var hidden := false        # (0.72) shut in a house behind a locked door
 
@@ -120,7 +122,7 @@ func setup(data: Dictionary) -> void:
 	var sync := MultiplayerSynchronizer.new()
 	sync.name = "Sync"
 	var cfg := SceneReplicationConfig.new()
-	for prop in [":position", ":rotation", ":dead", ":infected", ":cowering", ":saved", ":terror", ":hidden"]:
+	for prop in [":position", ":rotation", ":dead", ":infected", ":cowering", ":saved", ":terror", ":hidden", ":following"]:
 		cfg.add_property(NodePath("." + prop))
 	sync.replication_config = cfg
 	sync.root_path = NodePath("..")
@@ -248,12 +250,13 @@ func _animate(delta: float) -> void:
 	if _scream_t <= 0:
 		_scream_t = randf_range(6.0, 14.0)
 		var me: Node = mission.local_player() if mission else null
-		if me and (cowering or _speed > 2.2) and me.global_position.distance_to(global_position) < 30.0:
-			var own := _line("cry" if cowering else "help") if randf() < 0.5 else ""
+		# (0.73, Ari: starý výkřik byl otravný a bez ohledu na pohlaví) jen vlastní hlášky podle
+		# pohlaví a hlasu, zřídka; kdo jde za vojákem do lodi nebo je zachráněný, nekřičí vůbec
+		if me and (cowering or _speed > 2.2) and not following and not saved \
+				and me.global_position.distance_to(global_position) < 30.0 and randf() < 0.35:
+			var own := _line("cry" if cowering else "help")
 			if own != "":
 				Game.play_at(mission, own, global_position + Vector3(0, 1.4, 0), -6 if cowering else -3)
-			else:
-				Game.play_at(mission, "whimper" if cowering else "scream", global_position, -8 if cowering else -4)
 	# „Tady jsme!“: schovaný / skrčený civilista zavolá na vojáka, který jde kolem
 	_here_t -= delta
 	if _here_t <= 0.0 and (cowering or hidden) and st != C.FOLLOW and not saved and not infected:
@@ -396,6 +399,7 @@ func _pl_think(delta: float) -> void:
 	if mission and not mission.started():
 		return
 	var dz := _danger()
+	following = st == C.FOLLOW and is_instance_valid(follow)
 	_fear_tick(delta, dz)
 	# (0.73) hlášky: uviděl vetřelce („Támhle! Něco tam je!“), zaostává za vojákem („Počkejte na mě!“)
 	_spot_t -= delta
@@ -658,7 +662,7 @@ func killed_by(race: String) -> void:
 @rpc("authority", "call_local", "reliable")
 func _vip_hurt(left: int) -> void:
 	vip_hp = left
-	Game.play_at(mission, "scream", global_position, 0)
+	Game.play_at(mission, Game.voice_of("hurt", _female), global_position + Vector3(0, 1.4, 0), -2)
 	if mission.hud:
 		mission.hud.message("%s je zraněn! (zdraví %d/3)" % [mission.vip_name, left], 2.5)
 
@@ -677,7 +681,7 @@ func _pl_die(seeded: bool) -> void:
 	cowering = false
 	_death_start(low, false)
 	collision_layer = 0
-	Game.play_at(mission, "scream", global_position, 0)
+	Game.play_at(mission, Game.voice_of("death", _female), global_position + Vector3(0, 1.2, 0), -2)
 
 ## Ari's death movement (the same one on every machine: picked by the node's name); crouched in
 ## fear he dies from the crouch. at_end: already lying (joined later) - straight to the last pose.

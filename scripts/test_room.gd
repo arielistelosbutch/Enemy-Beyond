@@ -69,7 +69,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			cam_out.current = outside
 			if not outside:
 				me.cam.current = true
-			me.body.visible = outside
+			me.show_self_body(outside)
 			if me.gun:
 				me.gun.visible = not outside
 

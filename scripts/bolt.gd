@@ -26,9 +26,12 @@ var red := false             # a laser (rank-and-file Greys and Levits): a red d
 ## (0.62, Ari) The lasers of the first races hit far softer than plasma (and armour holds them better):
 ## plasma comes with their officers and from the Ještěřans up.
 const LASER_DMG := 0.6
+var _bush_done := {}          # (10. 12.) keře, kterými už proletěla (jeden průstřel na keř)
 var tint := Color(0, 0, 0, 0)  # an own colour (the Mírotvůrce's violet plasma)
 
 func _ready() -> void:
+	if mission and mission.get("life"):
+		mission.life.disturb(global_position, 30.0)    # (2026-12-10) výstřel vetřelce plaší ptáky
 	var mi := MeshInstance3D.new()
 	var col := Color(0.4, 1.0, 0.45)
 	if red: col = Color(1.0, 0.12, 0.08)
@@ -87,6 +90,9 @@ func _physics_process(dt: float) -> void:
 	var nxt := global_position + vel * dt
 	var q := PhysicsRayQueryParameters3D.create(global_position, nxt, Game.WORLD | Game.GLASS | 2)
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if mission and mission.get("wreck") and kind in ["plasma", "lava"]:
+		# (10. 12.) střela letí keřem: průstřel (každý počítač), žár hostitel
+		mission.wreck.bolt_pass(global_position, hit.position if hit else nxt, red, (randf_range(18.0, 30.0) if Game.veteran() else randf_range(8.0, 14.0)) * power, shooter_pos, _bush_done)
 	if hit and kind == "rocket":
 		if multiplayer.is_server():
 			mission.explode(hit.position, 4.2, 85.0 * (1.15 if Game.veteran() else 1.0), "-", true)
@@ -97,6 +103,8 @@ func _physics_process(dt: float) -> void:
 		hit.position = hit.collider.shield_face(shooter_pos)
 		_shield_burst(hit.position)
 	if hit:
+		if kind == "plasma" and not (hit.collider and hit.collider.has_method("is_player")):
+			BlastFx.burn(mission, global_position - vel * dt, hit.position, "laser" if red else ("cannon" if power >= 1.9 else "plasma"))
 		var base := (randf_range(18.0, 30.0) if Game.veteran() else randf_range(8.0, 14.0)) * power
 		if red: base *= LASER_DMG
 		if multiplayer.is_server() and hit.collider and hit.collider.has_method("is_player"):

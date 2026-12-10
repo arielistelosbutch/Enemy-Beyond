@@ -161,10 +161,32 @@ static func tracks(at: Node, p: Node) -> void:
 	var space: PhysicsDirectSpaceState3D = p.get_world_3d().direct_space_state
 	var made0: int = m.wx.tracks_made
 	var tried := 0
+	var boots := 0
 	if al:
 		# a straight walk over open ground near the soldier
 		var start: Vector3 = p.global_position + Vector3(3, 0, 0)
 		var dir := Vector3(0, 0, 1)
+		# (2026-12-09) an open stretch of ground: 14 m ahead and the camera's place free
+		for ring in [8.0, 14.0, 20.0, 28.0]:
+			var found := false
+			for k in 12:
+				var c: Vector3 = p.global_position + Vector3(ring, 0, 0).rotated(Vector3.UP, k * TAU / 12.0)
+				var gh := space.intersect_ray(PhysicsRayQueryParameters3D.create(c + Vector3(0, 4, 0), c + Vector3(0, -4, 0), Game.WORLD))
+				if gh.is_empty() or (gh.normal as Vector3).y < 0.9:
+					continue
+				c = gh.position
+				var ok := true
+				for o in [Vector3(0, 0, -3), Vector3(-1.3, 0, -3), Vector3(1.5, 0, -3)]:
+					var a0: Vector3 = c + o + Vector3(0, 0.6, 0)
+					if not space.intersect_ray(PhysicsRayQueryParameters3D.create(a0, a0 + Vector3(0, 0, 17), Game.WORLD)).is_empty():
+						ok = false
+						break
+				if ok and m.wx.soft_ground(c + Vector3(0, 0, 6)):
+					start = c
+					found = true
+					break
+			if found:
+				break
 		al.dead = false
 		for i in 120:
 			var q: Vector3 = start + dir * (i * 0.1)
@@ -174,12 +196,56 @@ static func tracks(at: Node, p: Node) -> void:
 			al.velocity = dir * 1.6
 			al._footsteps(0.016)
 			tried += 1
-		p.global_position = start + dir * 6.0 + Vector3(-2.5, 0.1, 0)
+		# (2026-12-09) the soldier walks the same way 1,3 m aside: his boots print too
+		var h0: int = m.wx.human_tracks
+		p.set_physics_process(false)
+		for i in 120:
+			var q: Vector3 = start + Vector3(-1.3, 0, 0) + dir * (i * 0.1)
+			var h := space.intersect_ray(PhysicsRayQueryParameters3D.create(q + Vector3(0, 3, 0), q + Vector3(0, -3, 0), Game.WORLD))
+			if not h.is_empty(): q = h.position
+			p.global_position = q
+			m.wx._walk_t = 0.0
+			m.wx._walkers_tick(0.016)
+		p.set_physics_process(true)
+		boots = m.wx.human_tracks - h0
+		# cost: 2000 prints, then the fade tick over full pools
+		if Game.cmd_arg("trackcost", "") == "1":
+			var t0 := Time.get_ticks_usec()
+			for i in 2000:
+				var q2: Vector3 = start + Vector3(randf_range(-6, 6), 0, randf_range(-6, 6))
+				m.wx._press("boot", q2, Vector3(0, 0, 1), 1.0 if i % 2 else -1.0, 0.1, 1.0)
+			var press_us := float(Time.get_ticks_usec() - t0) / 2000.0
+			m.wx._track_t = 0.0
+			t0 = Time.get_ticks_usec()
+			m.wx._tracks_tick(0.016)
+			var fresh_ms := float(Time.get_ticks_usec() - t0) / 1000.0
+			for tr in m.wx._tracks.values():
+				(tr["born"] as PackedFloat32Array).fill(m.t - 280.0)
+			m.wx._track_t = 0.0
+			t0 = Time.get_ticks_usec()
+			m.wx._tracks_tick(0.016)
+			at.out("[TRACKCOST] press %.1f us fade_tick fresh %.3f ms fading %.3f ms" % [press_us, fresh_ms, float(Time.get_ticks_usec() - t0) / 1000.0])
+		p.global_position = start + dir * 9.0 + Vector3(-3.4, 0.1, 0)
 		await at.get_tree().create_timer(0.6).timeout
-		at._aim_at(p, start + dir * 6.0)
+		at._aim_at(p, start + dir * 4.5 + Vector3(-0.6, 0, 0))
 		await at.get_tree().create_timer(0.6).timeout
 		if DisplayServer.get_name() != "headless":
-			at._snap("wx_tracks")
+			at._snap("wx_tracks" + ("_" + Game.cmd_arg("tag", "") if Game.cmd_arg("tag", "") != "" else ""))
+			# a close look at both trails with a camera of its own (no gun, no HUD in the way)
+			m.hud.visible = false
+			var cam := Camera3D.new()
+			m.add_child(cam)
+			var mid: Vector3 = start + Vector3(-0.65, 0, 0)
+			cam.global_position = mid - dir * 1.2 + Vector3(0.9, 1.7, 0)
+			cam.look_at(mid + dir * 3.2, Vector3.UP)
+			cam.fov = 60.0
+			cam.make_current()
+			p.global_position += Vector3(0, -50, 0)
+			await at.get_tree().create_timer(0.8).timeout
+			at._snap("wx_trackclose" + ("_" + Game.cmd_arg("tag", "") if Game.cmd_arg("tag", "") != "" else ""))
+			cam.queue_free()
+			p.global_position += Vector3(0, 50, 0)
+			m.hud.visible = true
 	var made: int = m.wx.tracks_made - made0
 	# the wind: a smoke grenade drifts, a fire spreads downwind
 	var w: Vector3 = m.wind_now()
@@ -192,8 +258,8 @@ static func tracks(at: Node, p: Node) -> void:
 	var node_moved: float = ((sm["node"] as Node3D).global_position - (sp + Vector3(0, 1.2, 0))).length()
 	var down: float = m._downwind(sp, sp + w.normalized() * 3.0) if w.length() > 0.05 else 1.0
 	var up: float = m._downwind(sp, sp - w.normalized() * 3.0) if w.length() > 0.05 else 1.0
-	at.out("RESULT tracktest weather %s wet %.2f terrain %s steps %d tracks %d wind %.2f smoke_drift %.2f m in %.1f s node %.2f fire_down %.2f fire_up %.2f" % [
-		m.weather, m.wx.wet, m.map.get("terrain", ""), tried, made, w.length(), moved, m.t - t0, node_moved, down, up])
+	at.out("RESULT tracktest weather %s wet %.2f terrain %s steps %d tracks %d boots %d wind %.2f smoke_drift %.2f m in %.1f s node %.2f fire_down %.2f fire_up %.2f" % [
+		m.weather, m.wx.wet, m.map.get("terrain", ""), tried, made, boots, w.length(), moved, m.t - t0, node_moved, down, up])
 	at.get_tree().quit()
 
 ## lensshot: --autotest=lensshot --mtype=crash --biome=farm --weather=storm --seed=3

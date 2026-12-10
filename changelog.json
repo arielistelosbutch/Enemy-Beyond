@@ -1,4 +1,21 @@
 {
+ "0.72.11": [
+   "Výbuchy jsou větší (maják bouchne pořádně), po plazmě a laseru zůstávají na zemi a zdech propáleniny a z pušek odletují nábojnice.",
+   "Ve sněhu, písku a blátě zůstávají stopy – po vetřelcích, vojácích i civilistech.",
+   "Okolí UFO: havarovaná loď vyryje brázdu (co jí stálo v cestě, je pryč nebo ohořelé), kolem jsou saze, dým a jiskry; přistálá loď nechá udusanou stopu a prach.",
+   "Města dávají smysl: benzinky a parkoviště mají vjezd od silnice, domy chodníček k ulici, přibyly vedlejší ulice a dřevníky jsou jen na okraji. Na venkově teče potok s mosty, u stodoly stojí silo a vesnická benzinka je u silnice.",
+   "Počasí podle podnebí: kde to dává smysl, přijde liják, vánice nebo písečná bouře.",
+   "V zimě je sníh i na budovách: čepice na střechách s rampouchy, polštáře na parapetech, závěje u zdí a záhony bez listí.",
+   "Po civilistech zůstávají stopy útěku (taška s nákupem, kolo, rozbité výlohy, otevřená auta se zapnutými reflektory) a v noci svítí okna domů i UFO.",
+   "Zbraň z očí už neprochází zdí a vidím stín celého svého vojáka.",
+   "V Nastavení → Grafika jsou Efekty obrazu: paprsky světla v mlze, mokré plochy, vlnění vzduchu, záblesky bouřky. Na vysoké navíc odrazy a lepší stínování.",
+   "Vetřelci se skoro přestali zasekávat o auta, suť, schody a val kolem UFO a jejich křížová palba je širší – hra je o něco těžší.",
+   "Keře mají průstřely, laserem nebo plazmou je zapálím a shoří na strniště, kanón je rozerve. Živé ploty jde prostřelit, spálit i rozervat. Kouř ohňů a granátů postupně bledne a kouř i plameny jsou měkké kulaté obláčky, ne čtverce.",
+   "Budovy a země jsou místy zašpiněné, prostředí už nevypadá jako nové.",
+   "Kulky nechávají díry a odštěpky ve zdech a dřevě a pavučinku na skle aut.",
+   "Výstroj se špiní podle terénu (sníh, prach, bláto, promočená látka), hlaveň se střelbou rozpálí a ústí žhne, na hledí dopadají kapky a vločky a po příchodu z chladu se zamlží.",
+   "Živé město: prádlo a vlajky vlají ve větru, poletuje papír a listí, kolem lamp krouží hmyz a ptáci vzlétnou, když se začne střílet."
+ ],
  "0.72.10": [
    "Vyšší rasy drží zbraně po svém: Ještěřan obouruč pod paží a mimo boj zavírá tlamu, Bijec jednou rukou od pasu, Levit, Mírotvůrce a Mysloděj jednou rukou. Zbraň už neprochází tělem a ocas mrtvého Ještěřana leží na zemi.",
    "Nový vetřelec Drtič: Bijec bez zbraně, který se rozběhne na tělo.",

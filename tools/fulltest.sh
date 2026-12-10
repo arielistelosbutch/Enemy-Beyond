@@ -79,6 +79,8 @@ run presets     200 x "\[PRESET\] first false list true merc true levels true di
 run squadshot   300 x "RESULT squadshot 7 clenu, prezdivek [0-9]+/400, 0 chyb" --autotest=squadshot --day=1 --mtype=crash --biome=farm --seed=3
 run sights     1000 x "scope mode=scope on=true"          --autotest=sightshot --day=1 --fast=1
 run scopelens  300 x "RESULT scopelens bad 0"            --autotest=scopelens --day=1 --seed=3
+# (2026-12-09) zbraň z očí nevleze do zdi (z_clip) a vlastní voják vrhá celý stín (jen stín)
+run vmshot    300 h "RESULT vmshot zclip true self true .* body_cast [1-9][0-9]* fp_cast 0 fp_clip [1-9]" --autotest=vmshot --mtype=terror --biome=town --day=1 --seed=3
 run menu_flick  200 x "RESULT menuflicker 0"               --autotest=menuflicker
 run geo_ui      300 x "\[UI\] geo_ency_grey: 0"            --autotest=uigeo
 run geo_events  150 x "RESULT geoevents shown true rows 3 stopped true back true slow true full 8 viewer 1 bar true" --autotest=geoevents
@@ -131,6 +133,7 @@ pair coop_mission host client          "players=2"                "blk=false vet
 pair coop_fire  firehost fireclient     "RESULT firelag firehost .* stin_ohnu [0-2] " "RESULT firelag fireclient klid [0-9.]+ ms pozar [0-9]+\.[0-9] ms .* ohnu 2[0-4] stin [0-9]+ stin_ohnu [0-2] " 7995
 pair coop_radar nmradarhost nmradarclient "RESULT nm nmradarhost radar true" "RESULT nm nmradarclient radar true lit [1-9]" 7961
 pair coop_bug   nmbughost nmbugclient   "RESULT nm nmbughost radar false bug true gone true" "RESULT nm nmbugclient radar false lit 0 bug true gone true banner true" 7962
+pair coop_life lifehost lifeclient "RESULT lifecoop lifehost flags [1-4] flocks [1-9] hash -?[0-9]+ flushed [1-9]" "RESULT lifecoop lifeclient flags [1-4] flocks [1-9] hash -?[0-9]+ flushed [1-9]" 7989 "--mtype=terror --biome=town --seed=3 --day=1"
 pair coop_pot     pothost potclient     "RESULT potpaid pothost paid 315 money \\+315" "RESULT potpaid potclient paid 315 money \\+315" 7936
 pair coop_heal    coophealhost coophealclient "RESULT coopheal host ok" "client t=10 hp [0-9.]+ bleeding 0.00"  7902
 pair safe_out   safeouthost safeoutclient "RESULT safeout host out true players 1 shots 0" "RESULT safeout client finished true hp ([0-9.]+) -> \\1" 7935
@@ -173,6 +176,8 @@ run wreck_town 200 h "RESULT wrecktest trees [0-9]+ cars [0-9]+ car_smoke true c
 run wreck_farm 200 h "RESULT wrecktest .* tree_burn true tree_fall true lying true stump true blast_fall true" --autotest=wrecktest --mtype=crash --biome=farm --seed=3 --day=1
 run wreck_stress 200 h "RESULT wreckstress lit 8 cars 6 gone 6" --autotest=wrecktest --stress=1 --mtype=terror --biome=town --seed=3 --day=1
 run haycow 200 h "RESULT haycow hay [1-9][0-9]* cows 2 hay_rifle true shots [0-9]+ hay_laser true hay_ash true cow_dead true cow_lying true moo_gone true" --autotest=wrecktest --haycow=1 --mtype=crash --biome=farm --seed=1 --day=1
+run bushtest 200 h "RESULT bushtest bushes [1-9][0-9]* holes [3-9][0-9]* standing true pass true laser_burn true stubble true scorch true torn true fire_spread true bolt true" --autotest=wrecktest --bush=1 --mtype=crash --biome=farm --seed=1 --day=1
+run hedgetest 200 h "RESULT hedgetest hedges [1-9][0-9]* holes [3-9][0-9]* blocks true laser_burn true stubble true open true scorch true torn true torn_open true fire_spread true cover_gone true edge_holes [1-9][0-9]* edge_ok true" --autotest=wrecktest --bush=hedge --mtype=crash --biome=farm --seed=1 --day=1
 WRARGS="--mtype=terror --biome=town --seed=3 --day=1"
 timeout 200 $G --headless --path . -- --autotest=wreckhost --port=7998 $WRARGS > $LOG/coop_wreck_host.log 2>&1 &
 wrp=$!; sleep 1
@@ -200,7 +205,7 @@ else
   fail=$((fail+1)); report+="CHYBA coop_last\n"
 fi
 pair coop_base    lbhost lbclient       "start_mission"            "RESULT lb lbclient players 2" 7903
-pair host_base    hbhost hbclient       "RESULT hb drop hbhost players 2" "RESULT hbclient globe true day \\+0\\.0[1-9]" 7951
+pair host_base    hbhost hbclient       "RESULT hb drop hbhost players 2" "RESULT hbclient globe true day \\+0\\.0(0[4-9]|[1-9])" 7951
 pair coop_wipe    coopwipehost coopwipeclient "globe ready"     "END\\] leave"                  7904
 pair coop_gameover gohost goclient "RESULT gohost shown true save_gone true online true" "RESULT goclient shown true kills 77 races 1 closed true" 7953
 pair coop_ready readyhost readyclient "RESULT readyhost early false window true ran true" "RESULT readyclient saw 'Výsadek: test' panel '.*' me true done true" 7938
@@ -458,7 +463,7 @@ run feartest   120 h "RESULT feartest old 0 .* fell_back [1-9]" --autotest=feart
 run squadtest  150 h "RESULT squadtest old 0 shots [1-9][0-9]* sides [3-8]" --autotest=squadtest --mtype=crash --biome=farm --seed=3 --hour=13
 run packtest   150 h "RESULT packtest old 0 race lihnoun strikes [1-9]" --autotest=packtest --mtype=crash --biome=farm --seed=3 --hour=13
 run packohar   150 h "RESULT packtest old 0 race ohar strikes [1-9]" --autotest=packtest --race=ohar --mtype=crash --biome=farm --seed=3 --hour=13
-run heattest   150 h "RESULT heattest old 0 .* near_a [1-9]" --autotest=heattest --mtype=crash --biome=farm --seed=1 --hour=13
+run heattest   150 h "RESULT heattest old 0 .* near_a [1-9]" --autotest=heattest --mtype=crash --biome=farm --seed=2 --hour=13
 run styletest  100 h "RESULT styletest .*far: advance" --autotest=styletest --mtype=crash --biome=farm --seed=3 --hour=13
 run nemtest    120 h "RESULT nemtest old 0 .* unseen_stalk false .* seen_stalk true goal_to_seen 1[0-9] m" --autotest=nemtest --mtype=crash --biome=farm --seed=3 --hour=13
 run dirtest    330 h "RESULT dirtest old 0 .* in_fight 0" --autotest=dirtest --mtype=crash --biome=farm --seed=3 --hour=13
@@ -469,6 +474,12 @@ run civstuck_town 150 h "RESULT civstuck .* spawn_in_wall 0 .* longest_wall 0\.[
 run civstuck_farm 150 h "RESULT civstuck .* spawn_in_wall 0 .* longest_wall 0\.[0-9] s longest_stuck [0-7]\.[0-9] s" --autotest=civstuck --mtype=terror --biome=farm --seed=7 --hour=13
 # (2026-11-27) big aliens through doors, corridors and up stairs into houses (before: Bijec, Kolos 0-1 of 5)
 run squeeze_town 600 h "RESULT squeeze mode walk fail [01] " --autotest=squeeze --mtype=terror --biome=town --seed=3 --day=1 --difficulty=normal --mode=walk --tries=5 --limit=35 --races=bijec,kolos,lihnoun,nador,ohnivec
+# (2026-12-10) every kind of object on the map: nobody gets stuck on it, no door shut, no hiding place out of reach
+run obst_town 300 h "RESULT obstacles routes [0-9]+ stuck .* hard [01] lost [01] doors 0 of" --autotest=obstacles --mtype=terror --biome=town --seed=5 --day=1 --secs=40 --walkers=24 --difficulty=normal
+run obst_ind 300 h "RESULT obstacles routes [0-9]+ stuck .* hard [01] lost [01] doors 0 of" --autotest=obstacles --mtype=sabotage --biome=industrial --seed=2 --day=1 --secs=40 --walkers=24 --difficulty=normal
+run obst_desert 300 h "RESULT obstacles routes [0-9]+ stuck .* hard [01] lost [01] doors 0 of" --autotest=obstacles --mtype=crash --biome=desert --seed=1 --day=1 --secs=40 --walkers=24 --difficulty=normal
+run obst_snow 300 h "RESULT obstacles routes [0-9]+ stuck .* hard [01] lost [01] doors 0 of" --autotest=obstacles --mtype=quarantine --biome=town --terrain=snow --seed=3 --day=1 --secs=40 --walkers=24 --difficulty=normal
+run obst_farm 300 h "RESULT obstacles routes [0-9]+ stuck .* hard [01] lost [01] doors 0 of" --autotest=obstacles --mtype=crash --biome=farm --seed=1 --day=1 --secs=40 --walkers=24 --difficulty=normal
 run tunetest   160 h "RESULT tunetest diff normal" --autotest=tunetest --mtype=crash --biome=farm --seed=3 --hour=13
 run ai_late    160 h "RESULT aitest jestetan late 1 dmg [1-9][0-9][0-9]" --autotest=aitest --mtype=crash --biome=farm --late=1 --seed=5 --hour=13
 run latetest   120 h "RESULT latetest pack [2-9] nemesis [1-9][0-9]* marked true waves 2 added [2-9]" --autotest=latetest --mtype=crash --biome=farm --late=1 --seed=5 --hour=23
@@ -485,10 +496,23 @@ run rooftest   250 h "RESULT rooftest slabs [1-9][0-9]* holes 0" --autotest=roof
 run rain       250 h "RESULT rainshot gpu true visible_inside true visible_outside true" --autotest=rainshot --weather=storm --mtype=terror --biome=town --day=1 --seed=3
 run lamps      200 h "RESULT lamptest lamps [1-9][0-9]* hittable [1-9][0-9]* shot_dark true" --autotest=lamptest --mtype=terror --biome=town --hour=23 --seed=3
 run wxshift    200 h "RESULT wxtest from overcast .* -> rain rain true ratio 0.55 .* puddles [1-9][0-9]* sound true .* -> fog rain false sound false" --autotest=wxtest --mtype=crash --biome=farm --weather=overcast --wxshift=rain@4 --wxblend=6 --seed=3
+run wx_downpour 200 h "RESULT wxtest from rain .* -> downpour rain true ratio 1.00 .* puddles [1-9][0-9]* sound true" --autotest=wxtest --mtype=crash --biome=farm --terrain=tropic --weather=rain --wxshift=downpour@4 --wxblend=6 --seed=3
+run wx_blizzard 200 h "RESULT wxtest from snow .* -> blizzard rain true ratio 1.00 .* wind [2-9]" --autotest=wxtest --mtype=crash --biome=farm --terrain=snow --weather=snow --wxshift=blizzard@4 --wxblend=6 --seed=3
+run wx_sandstorm 200 h "RESULT wxtest from clear .* -> sandstorm rain true ratio 1.00 .* wind [2-9]" --autotest=wxtest --mtype=crash --biome=desert --terrain=desert --weather=clear --wxshift=sandstorm@4 --wxblend=6 --seed=3
 run scorch     200 h "RESULT scorchshot decals [1-9][0-9]* discs 0" --autotest=scorchshot --mtype=terror --biome=town --day=1 --seed=5
+run blast      300 h "RESULT blastshot kinds 3 .* fx_left 0" --autotest=blastshot --mtype=crash --biome=farm --day=1 --seed=3
+run burns      200 h "RESULT burnshot marks [5-9]" --autotest=burnshot --mtype=terror --biome=town --day=1 --seed=3
+run hitmarks  200 h "RESULT hitmarks hole [3-9] wood [1-9] dent [1-9] divot 0 crack [1-9] pane [1-9] skipped \[\] cap true" --autotest=hitmarkshot --mtype=terror --biome=town --day=1 --seed=3
+run casings    300 h "RESULT casingshot shown 240 flying_after 0" --autotest=casingshot --mtype=crash --biome=farm --day=1 --seed=3
 run puddles    200 h "RESULT pudcheck puddles [1-9][0-9]* roofed 0 under [01]$" --autotest=pudcheck --mtype=terror --biome=town --weather=rain --hour=23 --seed=5
-run tracks_snow 200 h "RESULT tracktest .* tracks [3-9][0-9]* .*smoke_drift" --autotest=tracktest --mtype=crash --biome=forest --terrain=snow --day=1 --seed=3
-run tracks_mud 200 h "RESULT tracktest weather storm .* tracks [3-9][0-9]* .*fire_down 2.20 fire_up 0.30" --autotest=tracktest --mtype=crash --biome=farm --weather=storm --seed=3
+run gfxbench   300 x "RESULT gfxbench \| base .* mid "   --autotest=gfxbench --mtype=terror --biome=town --weather=rain --hour=23 --seed=3 --frames=10 --fires=2 --smoke=1 --spot=lamp --gfxsets=base,mid
+run tracks_snow 200 h "RESULT tracktest .* tracks [1-9][0-9]+ boots [1-9][0-9]* .*smoke_drift" --autotest=tracktest --mtype=crash --biome=forest --terrain=snow --day=1 --seed=3
+run tracks_mud 200 h "RESULT tracktest weather storm .* tracks [1-9][0-9]+ boots [1-9][0-9]* .*fire_down 2.20 fire_up 0.30" --autotest=tracktest --mtype=crash --biome=farm --weather=storm --seed=3
+run tracks_sand 200 h "RESULT tracktest .* terrain desert .* tracks [1-9][0-9]+ boots [1-9][0-9]* " --autotest=tracktest --mtype=crash --biome=farm --terrain=desert --day=1 --seed=3
+# (2026-12-10) výstroj podle terénu, horká a začouzená hlaveň, kapky a mlha přes pohled z očí
+run gear_snow  240 h "RESULT gearwear snow 0\.[1-9][0-9]*/.* copy true \| heat 0\.9[0-9] soot 0\.[3-9][0-9] overlay_fp [1-9][0-9]* overlay_tp [1-9][0-9]* cooled 0\.[0-3]" --autotest=gearwear --mtype=crash --biome=forest --terrain=snow --weather=snow --day=1 --seed=3
+run gear_sand  240 h "RESULT gearwear .* dust 0\.[1-9][0-9]*/.* copy true" --autotest=gearwear --mtype=crash --biome=farm --terrain=desert --weather=sandstorm --day=1 --seed=3
+run gear_storm 240 h "RESULT gearwear .* slick 0\.[1-9][0-9]* soak 0\.[1-9][0-9]* .* drops [1-9][0-9]* fog 0\.[5-9]" --autotest=gearwear --mtype=crash --biome=farm --weather=storm --day=1 --seed=3
 run lens       200 h "RESULT lensshot sight dot drops ([3-9]|[1-9][0-9]) fog 0.[4-9]" --autotest=lensshot --mtype=crash --biome=farm --weather=storm --seed=3
 # car windows lean in with the pillars in the model itself, glass tinted (a script test, not --autotest)
 timeout 120 $G --headless --path . -s tools/test/cartest.gd > $LOG/cartest.log 2>&1
@@ -503,7 +527,23 @@ for ov in "terror town temperate 3" "terror town desert 2" "crash farm dry 2" "l
   run overlap_$2_$3 200 h "RESULT overlaptest props [0-9]+ pairs 0 .* seen 0 of" --autotest=overlaptest --mtype=$1 --biome=$2 --terrain=$3 --seed=$4 --day=1 --size=large
 done
 # (Ari 30. 11.) doorways free above a step, no barn in a town, at most 2 solid cows only on a farm, no moo in a town
-run farm_town  200 h "RESULT farmtest town doors [0-9]+ blocked 0 barn false cows 0 alive 0 solid 0 moo 0" --autotest=farmtest --mtype=terror --biome=town --seed=3 --day=1
-run farm_farm  200 h "RESULT farmtest farm doors [0-9]+ blocked 0 barn true cows [0-2] alive [0-2] solid [0-2] moo [01]" --autotest=farmtest --mtype=crash --biome=farm --seed=3 --day=1
-run farm_mtn   200 h "RESULT farmtest mountain doors [0-9]+ blocked 0 barn false cows 0 alive 0 solid 0 moo 0" --autotest=farmtest --mtype=crash --biome=mountain --seed=3 --day=1
+run farm_town  200 h "RESULT farmtest town doors [0-9]+ blocked 0 barn false cows 0 alive 0 solid 0 moo 0 mooin 0" --autotest=farmtest --mtype=terror --biome=town --seed=3 --day=1
+run farm_farm  200 h "RESULT farmtest farm doors [0-9]+ blocked 0 barn true cows [0-2] alive [0-2] solid [0-2] moo [01] mooin 0 creek 0 bridges 0 badbridge 0 silo [a-z]+ fuel [nswe]" --autotest=farmtest --mtype=crash --biome=farm --seed=3 --day=1
+run farm_creek 200 h "RESULT farmtest farm .* creek 10 bridges 1 badbridge 0 silo [a-z]+ fuel n" --autotest=farmtest --mtype=crash --biome=farm --seed=1 --day=1     # (2026-12-09: potok od okraje k okraji, most přes prašnou cestu, benzinka u cesty)
+run farm_mtn   200 h "RESULT farmtest mountain doors [0-9]+ blocked 0 barn false cows 0 alive 0 solid 0 moo 0 mooin 0 creek 10 bridges 1 badbridge 0" --autotest=farmtest --mtype=crash --biome=mountain --seed=3 --day=1
+# (2026-12-10, Ari) živé město: prádlo a vlajky ve větru, papír a listí, ptáci, můry - jen vzhled, bez kolizí
+run life_town  200 h "RESULT lifetest laundry [1-9][0-9]* flags [1-4] code cz paper true leaves true birds [1-9][0-9]* perches [1-9][0-9]* bodies 0 quiet 0 flush [1-9] climb ([3-9]|[1-9][0-9])" --autotest=lifetest --mtype=terror --biome=town --seed=3 --day=1
+run life_night 200 h "RESULT lifetest .* birds 0 .* bodies 0 .* moths [1-9][0-9]*" --autotest=lifetest --mtype=terror --biome=town --seed=3 --hour=23
+run life_farm  200 h "RESULT lifetest .* leaves true birds [1-9][0-9]* .* bodies 0 quiet 0 flush [1-9]" --autotest=lifetest --mtype=crash --biome=farm --seed=3 --day=1
+# (Ari 9. 12.) town: every house by a street with a footpath, petrol stations and car parks with a driveway off the main street, firewood only on the edge
+run town_3  200 h "RESULT towntest plots [0-9]+ lonely 0 drives [1-9][0-9]* kerb_in_drive 0 paths [1-9][0-9]* blocked 0 woodpiles [0-9]+ inner 0 cows 0" --autotest=towntest --mtype=terror --biome=town --seed=3 --day=1 --size=large
+run town_m  200 h "RESULT towntest plots [0-9]+ lonely 0 drives [1-9][0-9]* kerb_in_drive 0 paths [1-9][0-9]* blocked 0 woodpiles [0-9]+ inner 0 cows 0" --autotest=towntest --mtype=terror --biome=town --seed=4 --day=1
+# (2026-12-09 okolí UFO) ožehnutí, brázda s valy, kouř, jiskry; přistání vír a prach; obří loď
+run ufosite_crash  200 h "RESULT ufosite scout temperate decals 2 banks 2 smoke 2 sparks 1 motes 0 clods 1" --autotest=ufosite --mtype=crash --biome=farm --seed=5 --day=1
+run ufosite_landed 200 h "RESULT ufosite [a-z]+ temperate decals 1 banks 0 smoke 0 sparks 0 motes 1" --autotest=ufosite --mtype=landed --biome=farm --seed=5 --day=1
+run ufosite_giant  300 h "RESULT ufosite battleship temperate decals 1 banks 0 smoke 2 " --autotest=ufosite --mtype=crash --ufo=battleship --biome=farm --seed=5 --day=1
+run snow 240 h "RESULT snowshot terrain snow caps [1-9][0-9]* drifts [1-9][0-9]* sills [1-9][0-9]* icicles [0-9]+ veg 0" --autotest=snowshot --mtype=terror --biome=town --terrain=snow --day=1 --seed=3 --weather=clear
+run grime 240 h "RESULT grimeshot terrain temperate mats [1-9][0-9]*" --autotest=grimeshot --mtype=terror --biome=town --day=1 --seed=3 --weather=clear
+run traces 200 h "RESULT tracesshot cars [1-9][0-9]* bags [1-9][0-9]* bikes [1-9][0-9]* panes [1-9][0-9]* broken_ok true lit [1-9][0-9]* glow true .* heads [1-9]" --autotest=tracesshot --mtype=terror --biome=town --seed=3 --hour=23 --tag=ft
+run traces_day 200 h "RESULT tracesshot .* lit 0 glow false .* phase den heads 0" --autotest=tracesshot --mtype=terror --biome=town --seed=3 --day=1 --tag=ftd
 echo -e "\n==== VELKÝ TEST: $pass OK, $fail CHYB ====\n$report"

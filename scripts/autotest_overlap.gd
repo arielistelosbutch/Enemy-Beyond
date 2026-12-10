@@ -105,7 +105,7 @@ static func scan(at: Node) -> Dictionary:
 const SOLID := ["v_car", "v_humvee", "v_truck", "v_tractor", "v_forklift", "v_snowmobile", "v_mil_crates", "v_woodpile",
 	"v_trough", "v_bench", "v_well", "v_coop", "v_silo", "v_drum", "v_bus_stop", "v_workbench", "v_hay_bale", "v_pallet", "v_litter_bin"]
 const SKIP := ["v_tree", "v_bush", "v_reeds", "v_dune", "v_crater", "v_debris", "v_rubble", "v_flower_bed", "v_laundry",
-	"v_wire_fence", "v_barbed_fence", "v_broken_fence", "v_pole", "v_railing", "v_window", "v_house_roof", "v_alien", "v_cactus", "v_dead_tree", "v_fallen_signal"]
+	"v_wire_fence", "v_barbed_fence", "v_broken_fence", "v_pole", "v_railing", "v_window", "v_house_roof", "v_alien", "v_cactus", "v_dead_tree", "v_fallen_signal", "v_trace"]
 
 static func _is(nm: String, lst: Array) -> bool:
 	for k in lst:
