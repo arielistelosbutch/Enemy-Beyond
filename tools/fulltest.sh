@@ -373,6 +373,8 @@ run animator   150 x "RESULT animator click true imported true turned true keyed
 run locktest   120 h "RESULT locktest follows true turned true body true root true fp true" --autotest=locktest
 run blendtest  150 x "RESULT blendtest off [0-9.]+ on [0-9.]+ smoother true" --autotest=blendtest
 run shoulder   200 h "RESULT shouldershot mean 0\.0[0-9]"  --autotest=shouldershot --mtype=crash --biome=farm --seed=3 --day=1 --snaps=0
+run beltshot  200 x "RESULT beltshot pack true links [0-9]+ wound 0 back_pack true laser 0 fp [0-9]+ fp_low [0-9]+ ms [0-9.]+ legs [0-2]" --autotest=beltshot --mtype=crash --biome=farm --seed=3 --day=1
+run beltfeed  150 h "RESULT beltfeed shots 1200 left 0 busy false refuse true free_ok true can_ok true laser_free true hud true" --autotest=beltfeed --mtype=crash --biome=farm --seed=3
 run talenttest 250 h "RESULT talenttest .* ok true"     --autotest=talenttest
 # 0.62 animations: hit reactions, turning on the spot, the Ohař's moods (afk models: only in the game package)
 # (deadclips none: no clip of the model names another skeleton - the Bijec ran in a T-pose, 2026-11-26)

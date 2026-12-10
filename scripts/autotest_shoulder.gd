@@ -160,12 +160,7 @@ static func radio(at: Node, p: Node) -> void:
 		a.visible = false
 		a.global_position += Vector3(0, -200, 0)
 	p.hp = 9999.0
-	var radio_slot := ""
-	for s in ["b0", "b1", "b2", "b3"]:
-		if not p.inv.has(s):
-			radio_slot = s
-			break
-	p.inv[radio_slot] = {"id": "radio"}
+	# (2026-12-10) the radio is on the vest, no slot needed
 	await at.get_tree().create_timer(0.5).timeout
 	Input.action_press("sprint")
 	Input.action_press("move_forward")

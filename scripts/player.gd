@@ -347,9 +347,23 @@ func _build_body(data: Dictionary) -> void:
 	else:
 		body.add_child(body_l)
 		body.add_child(body_back)
+	# (2026-12-10, Ari) the radio rides clipped on the belt at the left hip - with or without a vest
+	# across the chest when there is no vest; it leaves for the hand while talking and goes once the
+	# helmet radios are researched
+	if sk and sk.find_bone("spine") >= 0:
+		var av := BoneAttachment3D.new()
+		av.bone_name = "spine"
+		sk.add_child(av)
+		_vest_radio = Game.model("radio")
+		av.add_child(_vest_radio)
+		var rv := sk.get_bone_global_rest(sk.find_bone("spine"))
+		_vest_radio.transform = rv.affine_inverse() * Transform3D(Basis.from_euler(VEST_RADIO_ROT), VEST_RADIO_AT)
 	_apply_gear()
 	# (0.70) mud and blood on the clothes - every machine for itself
 	add_child(preload("res://scripts/uniform_dirt.gd").new())
+	# (2026-12-10) the ballistic minigun's belt from the ammo can on the back (mg_belt.gd)
+	if Game.cmd_arg("oldbelt", "") != "1":
+		add_child(preload("res://scripts/mg_belt.gd").new())
 	# (2026-12-10) a hot, sooty barrel after a long burst - every machine for itself
 	_wear = GunWear.new()
 	add_child(_wear)
@@ -1960,11 +1974,17 @@ var _shown := "-"
 
 ## Models in the hands (first person) and on the body (others): right hand,
 ## left hand and the weapon slung on the back.
+## (2026-12-10) the radio on the belt (left hip): rest pose position (model space, faces -Z, left = +X)
+const VEST_RADIO_AT := Vector3(0.215, 0.93, -0.03)
+const VEST_RADIO_ROT := Vector3(PI / 2, PI / 2, 0.0)
+var _vest_radio: Node3D = null
 func _show_items(r: String, l: String, back: String) -> void:
 	var key := r + "|" + l + "|" + back + "|" + str(Game.fitted(r, merc)) + str(Game.fitted(back, merc))
 	if key == _shown:
 		return
 	_shown = key
+	if _vest_radio:
+		_vest_radio.visible = l != "radio" and not Game.has_research("vysilacky")
 	for holder in [gun, gun_l, body_gun, body_l, body_back]:
 		if holder == null:
 			continue
@@ -2254,6 +2274,10 @@ func drone_radar() -> bool:
 ## 0.66: alone on a mission the detector and the radio stay in the armoury (the drone does both).
 const SOLO_SPARE := ["scanner", "radio"]
 func _solo_strip() -> void:
+	# (2026-12-10) the radio lives on the belt: an old kit with one in a slot loses it everywhere
+	for s in inv.keys():
+		if String(inv[s].get("id", "")) == "radio":
+			inv.erase(s)
 	if not drone_radar():
 		return
 	for s in inv.keys():
@@ -2324,8 +2348,8 @@ func timed_move(a: String, b: String) -> bool:
 	after[b] = ia
 	if ib != null: after[a] = ib
 	for sl in after:
-		if sl in ["rh", "lh", "back", "side"]:
-			var why := Game.slot_refuse(sl, after[sl]["id"])
+		if sl in ["rh", "lh", "back", "side"] or Game.can_slot(sl, after):
+			var why := Game.slot_refuse(sl, after[sl]["id"], after)
 			if why != "":
 				mission.hud.message(why, 2.0)
 				return false
@@ -2562,25 +2586,8 @@ func _radio_tick(delta: float) -> void:
 		return
 	if Game.has_research("vysilacky"):
 		return     # in the helmet: no hands needed
-	if not _radio_have:
-		var where := ""
-		for s in ["rh", "b0", "b1", "b2", "b3", "side"] + Game.pack_slots():
-			if item_in(s).get("id", "") == "radio":
-				where = s
-				break
-		if where == "":
-			if Input.is_action_just_pressed("radio_talk"):
-				mission.hud.message("Nemáš vysílačku.", 1.5)
-			return
-		if where.begins_with("p"):
-			if _radio_fetch <= 0.0:
-				_radio_fetch = 1.3
-				mission.hud.message("Lovím vysílačku z batohu...", 1.3)
-			_radio_fetch -= delta
-			if _radio_fetch > 0.0:
-				_radio_lower = move_toward(_radio_lower, 1.0, delta * 3.5)
-				return
-		_radio_have = true
+	# (2026-12-10, Ari) the radio is clipped to the belt: always at hand, no fetching from the pack
+	_radio_have = true
 	if held == "radio":
 		radio_up = true      # the radio itself is in the hands
 		return
@@ -3431,14 +3438,14 @@ func _use_hand(slot: String, pressed: bool, just: bool, delta: float) -> void:
 						_pulse_t = PULSE_GAP
 						_fire_pulse(slot, it, rule, _pulse_left == 0)
 					_pulled = false
-				elif int(it.get("loaded", 0)) > 0:
+				elif int(it.get("loaded", 0)) > 0 or _belt_feed(it):
 					_shoot(slot, it, rule)
 					_burst_n += 1
 					_pulled = false
 				elif fresh:
 					_pulled = false
 					Game.play_at(self, "empty", global_position, -6)
-					mission.hud.message("Prázdná zbraň - R přebije", 1.5)
+					mission.hud.message("Bedna je prázdná - došly kontejnery MG." if _belt_gun(it) else "Prázdná zbraň - R přebije", 1.5)
 		"melee":
 			if just and fire_cd <= 0:
 				_melee(slot, rule)
@@ -3737,6 +3744,8 @@ func _pl_shoot(slot: String, wp: Dictionary, rule: Dictionary) -> void:
 		var tb := _tube(wp)
 		shell = String(tb.pop_back()) if not tb.is_empty() else ""
 	wp["loaded"] = int(wp["loaded"]) - 1
+	if int(wp["loaded"]) <= 0:
+		_belt_feed(wp)      # the belt runs on from the next container in the can
 	_laser_hold = false
 	if rule.get("laser", false) and int(wp["loaded"]) <= 0:
 		wp["drained"] = true
@@ -4592,6 +4601,9 @@ func _pl_shot_fx(from: Vector3, to: Vector3, snd: String) -> void:
 		Game.play_at(mission, "plasma", from, -6, randf_range(1.2, 1.4))
 	if snd == "minigun":
 		_mg_last = Time.get_ticks_msec() / 1000.0      # the firing loop runs while bullets fly
+		var belt := get_node_or_null("MgBelt")
+		if belt:
+			belt.shot()      # (2026-12-10) the belt moves a link towards the gun
 	elif snd != "":
 		Game.play_at(mission, snd, from, -2)
 		if snd == "shotgun":
@@ -4956,7 +4968,31 @@ func _pl_lc_hum_tick() -> void:
 		_lc_hum_on = true
 		_lc_hum.play()
 
+## The belt-fed minigun (Game.belt_fed): is this the gun?
+func _belt_gun(wp: Dictionary) -> bool:
+	return String(wp.get("id", "")) == Game.BELT_GUN and Game.belt_fed(inv)
+
+## The belt-fed minigun takes the next MG container from the can (or the belt) as it fires -
+## no reload. True = the belt has rounds again.
+func _belt_feed(wp: Dictionary) -> bool:
+	if not _belt_gun(wp) or int(wp.get("loaded", 0)) > 0:
+		return false
+	for s2 in Game.pack_slots() + ["b0", "b1", "b2", "b3"]:
+		var box: Dictionary = item_in(s2)
+		if box.get("id", "") == Game.BELT_AMMO:
+			inv.erase(s2)
+			wp["loaded"] = Game.mag_size(wp["id"], merc)
+			Game.play_at(self, "reload", global_position + Vector3.UP, -20)
+			return true
+	return false
+
 func _reload(wp: Dictionary, rule: Dictionary) -> void:
+	if _belt_gun(wp):
+		if int(wp.get("loaded", 0)) <= 0 and not _belt_feed(wp):
+			mission.hud.message("Bedna je prázdná - došly kontejnery MG.", 2.0)
+		else:
+			mission.hud.message("Minigun bere náboje z bedny na zádech sám - přebíjet netřeba.", 2.0)
+		return
 	var cap := Game.mag_size(wp["id"], merc)
 	if int(wp.get("loaded", 0)) >= cap:
 		return
@@ -5821,7 +5857,7 @@ func _got_item(item: Dictionary) -> void:
 		return
 	var pid: String = item["id"]
 	for s in ["back", "side", "b0", "b1", "b2", "b3"] + Game.pack_slots():
-		if not inv.has(s) and Game.slot_refuse(s, pid) == "":
+		if not inv.has(s) and Game.slot_refuse(s, pid, inv) == "":
 			inv[s] = item
 			if not s.begins_with("p"):
 				item["home"] = s
@@ -6504,8 +6540,9 @@ func patched(by: String, amount: float) -> void:
 
 # ---- radio ------------------------------------------------------------------------------------
 ## Hears the radio: a handheld anywhere on you, or the helmet set (research).
+## (2026-12-10, Ari) every soldier has the handheld clipped to the vest.
 func has_radio() -> bool:
-	return Game.has_research("vysilacky") or find_item(func(it): return it["id"] == "radio") != ""
+	return true
 
 ## Can talk on the radio right now: the handheld must be in a hand.
 func radio_tx() -> bool:
@@ -6983,7 +7020,7 @@ func _pick_up() -> void:
 
 func _pickup_slot(pid: String) -> String:
 	for s in ["rh", "back", "side", "lh", "b0", "b1", "b2", "b3"] + Game.pack_slots():
-		if not inv.has(s) and Game.slot_refuse(s, pid) == "" and not (s == "rh" and inv.has("lh") and Game.two_handed(pid)) and not (s == "rh" and prone and _prone_heavy(pid)):
+		if not inv.has(s) and Game.slot_refuse(s, pid, inv) == "" and not (s == "rh" and inv.has("lh") and Game.two_handed(pid)) and not (s == "rh" and prone and _prone_heavy(pid)):
 			return s
 	return ""
 
