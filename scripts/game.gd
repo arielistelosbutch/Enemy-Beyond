@@ -2,8 +2,8 @@ extends Node
 ## Enemy Beyond - global state: controls, the mercenary's profile, item rules,
 ## shared materials and sounds.
 
-const VERSION := "0.72.11 prototyp"
-const VERSION_NUM := "0.72.11"
+const VERSION := "0.72.12 prototyp"
+const VERSION_NUM := "0.72.12"
 
 # ---- items (like UFO: every item has weight; hands, belt and backpack hold them) ----
 const ITEMS := {
@@ -716,8 +716,12 @@ func _fetch_time(id: String, from_slot: String) -> float:
 
 ## Where a thing may go: "" = fine, else why not. One weapon in the hands at a time; the left
 ## hand only carries the shield. 1 = primary weapon, 2 = secondary (a sidearm), 3-6 = belt.
-func slot_refuse(slot: String, id: String) -> String:
+func slot_refuse(slot: String, id: String, kit: Dictionary = {}) -> String:
 	var t: String = ITEMS.get(id, {}).get("type", "")
+	if t == "radio":
+		return "Vysílačku má každý voják připnutou u pasu."
+	if can_slot(slot, kit) and id != BELT_AMMO:
+		return "S minigunem je zbytek batohu muniční bedna - patří do ní jen kontejnery MG."
 	if t == "sentry" and slot.begins_with("b"):
 		return "Věž se nese v batohu (nebo v ruce)."
 	match slot:
@@ -732,6 +736,31 @@ func slot_refuse(slot: String, id: String) -> String:
 			if t != "weapon" and t != "melee": return "Sekundární slot je jen pro zbraň."
 			if two_handed(id): return "Do sekundárního slotu patří jen jednoruční zbraň (pistole, revolver, nůž...)."
 	return ""
+
+## (2026-12-10, Ari: "už nebude třeba přebíjet minigun s tím pásem… zkrátit místo v batohu, aby
+## zůstal jen opasek a třeba dvě místa") The ballistic minigun is belt-fed from the ammo can on the
+## back (mg_belt.gd): it never reloads - it takes the MG containers carried in the can as it fires.
+## While a soldier carries it (hands, primary or secondary slot), only the first CAN_FREE pack
+## places stay free; the rest of the pack is the can and holds only MG containers.
+## A/B: --oldbelt=1 = the old minigun (reloads, full pack).
+const BELT_GUN := "minigun"
+const BELT_AMMO := "minigun_belt"
+const CAN_FREE := 2
+
+## Does this kit (inventory {slot: {"id"}} or loadout {slot: "id"}) carry the belt-fed minigun?
+func belt_fed(kit: Dictionary) -> bool:
+	if kit.is_empty() or cmd_arg("oldbelt", "") == "1":
+		return false
+	for sl in ["rh", "back", "side"]:
+		var v = kit.get(sl)
+		var id: String = String(v.get("id", "")) if v is Dictionary else String(v if v != null else "")
+		if id == BELT_GUN:
+			return true
+	return false
+
+## Is this pack place part of the ammo can for this kit?
+func can_slot(slot: String, kit: Dictionary) -> bool:
+	return slot.length() == 2 and slot[0] == "p" and int(slot.substr(1)) >= CAN_FREE and belt_fed(kit)
 
 const SLOTS := ["rh", "lh", "back", "side", "b0", "b1", "b2", "b3", "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"]
 
@@ -2110,23 +2139,23 @@ func sick_text(m: Dictionary) -> String:
 # ---- loadout: chosen in the menu from what the base can spare ------------------------
 const STASH := {"sniper": 1, "sniper_clip": 3, "rifle": 1, "pistol": 1, "shotgun": 1, "magnum": 1, "autocannon": 1, "minigun": 1, "rocket_launcher": 1,
 	"stun_baton": 1, "knife": 1, "rifle_clip": 4, "pistol_clip": 3, "shells": 3, "slugs": 2, "beanbag": 2, "magnum_rounds": 3, "ac_clip": 3,
-	"minigun_belt": 2, "rocket": 3, "rocket_ap": 1, "rocket_inc": 1, "grenade": 3, "smoke_grenade": 2, "mine": 2, "flare": 4, "medkit": 1, "scanner": 1, "radio": 4,
+	"minigun_belt": 2, "rocket": 3, "rocket_ap": 1, "rocket_inc": 1, "grenade": 3, "smoke_grenade": 2, "mine": 2, "flare": 4, "medkit": 1, "scanner": 1,
 	"vesta": 1, "stit": 1, "pancir": 1, "nvg": 1}
 const STASH_VETERAN := {"sniper": 1, "sniper_clip": 2, "rifle": 1, "pistol": 1, "shotgun": 1, "magnum": 1, "autocannon": 1, "minigun": 1, "rocket_launcher": 1,
 	"stun_baton": 1, "knife": 1, "rifle_clip": 2, "pistol_clip": 2, "shells": 2, "slugs": 1, "beanbag": 1, "magnum_rounds": 2, "ac_clip": 1,
-	"minigun_belt": 1, "rocket": 1, "grenade": 1, "smoke_grenade": 1, "mine": 1, "flare": 2, "medkit": 1, "scanner": 1, "radio": 4,
+	"minigun_belt": 1, "rocket": 1, "grenade": 1, "smoke_grenade": 1, "mine": 1, "flare": 2, "medkit": 1, "scanner": 1,
 	"vesta": 1, "stit": 1, "pancir": 1}
-const DEFAULT_LOADOUT := {"rh": "rifle", "back": "", "b0": "scanner", "b1": "rifle_clip", "b2": "rifle_clip", "b3": "radio",
+const DEFAULT_LOADOUT := {"rh": "rifle", "back": "", "b0": "scanner", "b1": "rifle_clip", "b2": "rifle_clip",
 	"side": "pistol", "p0": "medkit", "p1": "pistol_clip", "p2": "knife", "p3": "flare", "p4": "grenade", "p5": "smoke_grenade"}
 ## Starting kits by soldier type (trimmed to what the base has).
 const KITS := {
-	"Střelec": {"rh": "rifle", "b0": "rifle_clip", "b1": "rifle_clip", "b2": "medkit", "b3": "radio", "side": "pistol", "p0": "rifle_clip", "p1": "pistol_clip", "p2": "grenade", "p3": "flare", "p4": "scanner", "p5": "knife", "armor": "vesta"},
-	"Odstřelovač": {"rh": "sniper", "b0": "sniper_clip", "b1": "sniper_clip", "b2": "pistol_clip", "b3": "radio", "side": "pistol", "p0": "sniper_clip", "p1": "pistol_clip", "p2": "knife", "p3": "flare", "p4": "smoke_grenade", "p5": "medkit", "armor": "vesta"},
-	"Útočník": {"rh": "shotgun", "b0": "shells", "b1": "shells", "b2": "grenade", "b3": "radio", "side": "magnum", "p0": "shells", "p1": "magnum_rounds", "p2": "magnum_rounds", "p3": "grenade", "p4": "knife", "p5": "flare", "armor": "vesta"},
-	"Těžký": {"rh": "autocannon", "b0": "ac_clip", "b1": "ac_clip", "b2": "grenade", "b3": "radio", "side": "pistol", "p0": "ac_clip", "p1": "pistol_clip", "p2": "pistol_clip", "p3": "flare", "armor": "vesta"},
-	"Zdravotník": {"rh": "rifle", "b0": "rifle_clip", "b1": "medkit", "b2": "smoke_grenade", "b3": "radio", "p0": "rifle_clip", "p1": "medkit", "p2": "smoke_grenade", "p3": "flare", "side": "pistol", "p4": "pistol_clip", "p5": "stun_baton", "armor": "vesta"},
-	"Ženista": {"rh": "shotgun", "b0": "shells", "b1": "mine", "b2": "grenade", "b3": "radio", "p0": "shells", "p1": "mine", "p2": "grenade", "p3": "smoke_grenade", "p4": "scanner", "p5": "flare"},
-	"Štítař": {"rh": "pistol", "lh": "stit", "armor": "vesta", "b0": "pistol_clip", "b1": "pistol_clip", "b2": "grenade", "b3": "radio", "p0": "pistol_clip", "p1": "medkit", "p2": "smoke_grenade", "p3": "flare", "p4": "knife"},
+	"Střelec": {"rh": "rifle", "b0": "rifle_clip", "b1": "rifle_clip", "b2": "medkit", "side": "pistol", "p0": "rifle_clip", "p1": "pistol_clip", "p2": "grenade", "p3": "flare", "p4": "scanner", "p5": "knife", "armor": "vesta"},
+	"Odstřelovač": {"rh": "sniper", "b0": "sniper_clip", "b1": "sniper_clip", "b2": "pistol_clip", "side": "pistol", "p0": "sniper_clip", "p1": "pistol_clip", "p2": "knife", "p3": "flare", "p4": "smoke_grenade", "p5": "medkit", "armor": "vesta"},
+	"Útočník": {"rh": "shotgun", "b0": "shells", "b1": "shells", "b2": "grenade", "side": "magnum", "p0": "shells", "p1": "magnum_rounds", "p2": "magnum_rounds", "p3": "grenade", "p4": "knife", "p5": "flare", "armor": "vesta"},
+	"Těžký": {"rh": "autocannon", "b0": "ac_clip", "b1": "ac_clip", "b2": "grenade", "side": "pistol", "p0": "ac_clip", "p1": "pistol_clip", "p2": "pistol_clip", "p3": "flare", "armor": "vesta"},
+	"Zdravotník": {"rh": "rifle", "b0": "rifle_clip", "b1": "medkit", "b2": "smoke_grenade", "p0": "rifle_clip", "p1": "medkit", "p2": "smoke_grenade", "p3": "flare", "side": "pistol", "p4": "pistol_clip", "p5": "stun_baton", "armor": "vesta"},
+	"Ženista": {"rh": "shotgun", "b0": "shells", "b1": "mine", "b2": "grenade", "p0": "shells", "p1": "mine", "p2": "grenade", "p3": "smoke_grenade", "p4": "scanner", "p5": "flare"},
+	"Štítař": {"rh": "pistol", "lh": "stit", "armor": "vesta", "b0": "pistol_clip", "b1": "pistol_clip", "b2": "grenade", "p0": "pistol_clip", "p1": "medkit", "p2": "smoke_grenade", "p3": "flare", "p4": "knife"},
 }
 var loadout := {}    # slot -> item id
 
@@ -2234,7 +2263,7 @@ func valid_loadout(vet: bool) -> Dictionary:
 		if not src.has(slot):
 			continue
 		var id: String = src[slot]
-		if id == "" or not ITEMS.has(id):
+		if id == "" or not ITEMS.has(id) or id == "radio":
 			continue
 		if int(left.get(id, 0)) <= 0:
 			continue
@@ -2274,12 +2303,12 @@ func valid_loadout(vet: bool) -> Dictionary:
 				out["side"] = out[ps]
 				out.erase(ps)
 				break
-	# everybody gets a radio (older saved loadouts did not have one): first free belt/pack slot
-	if not "radio" in out.values() and int(left.get("radio", 0)) > 0:
-		for slot in ["b0", "b1", "b2", "b3"] + pack_slots():
-			if not out.has(slot):
-				out[slot] = "radio"
-				break
+	# (2026-12-10, Ari) the radio is no longer carried in a slot: every soldier has it clipped to the belt
+	# the belt-fed minigun: the can takes only MG containers (the rest stays in the stores)
+	if belt_fed(out):
+		for ps in pack_slots():
+			if out.has(ps) and can_slot(ps, out) and out[ps] != BELT_AMMO:
+				out.erase(ps)
 	return out
 
 func default_loadout() -> Dictionary:

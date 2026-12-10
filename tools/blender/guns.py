@@ -1032,12 +1032,64 @@ def plasma_grenade():
     p.append(bx(m["dark"], (0.03, 0, 0.03), (0.006, 0.012, 0.03), 0.002))                 # the lever
     save(p, "Plasma_grenade")
 
+def mg_pack():
+    """Ammo pack for the ballistic minigun, worn on the back: an olive ammo can in a tubular frame,
+    a hinged lid with a latch, a carry handle, stencils, and a feed throat low on the right where
+    the belt comes out. Origin = where the frame touches the soldier's back; the can sits along -Y
+    (away from the back), +X is the wearer's right."""
+    reset(); m = M(); p = []
+    p.append(bx(m["olive"], (0, -0.09, 0), (0.30, 0.15, 0.36), 0.012, seg=2))             # the can
+    for z in (-0.12, 0.0, 0.12):                                                           # pressed ribs
+        p.append(bx(m["olive2"], (0, -0.166, z), (0.27, 0.006, 0.018), 0.002))
+    for x in (-0.152, 0.152):
+        p.append(bx(m["olive2"], (x, -0.09, 0.0), (0.006, 0.12, 0.30), 0.002))
+    p.append(bx(m["olive2"], (0, -0.09, 0.186), (0.306, 0.156, 0.014), 0.004))            # the lid
+    p.append(ty(m["dark"], -0.155, -0.02, 0.186, 0.006, x=0.0, verts=8))                   # hinge rod
+    p.append(bx(m["dark"], (0, -0.172, 0.16), (0.05, 0.008, 0.04), 0.002))                 # latch
+    p.append(bx(m["steel"], (0, -0.178, 0.15), (0.03, 0.006, 0.012), 0.001))
+    p.append(tb(m["dark"], (-0.06, -0.09, 0.2), (-0.06, -0.09, 0.225), 0.005, 8))          # handle posts
+    p.append(tb(m["dark"], (0.06, -0.09, 0.2), (0.06, -0.09, 0.225), 0.005, 8))
+    p.append(tb(m["black"], (-0.06, -0.09, 0.226), (0.06, -0.09, 0.226), 0.008, 10))       # handle grip
+    p.append(bx(m["white"], (0.0, -0.168, -0.05), (0.18, 0.002, 0.03), 0.0005))            # stencils
+    p.append(bx(m["warn"], (0.0, -0.168, -0.09), (0.18, 0.002, 0.012), 0.0005))
+    p.append(bx(m["white"], (-0.07, -0.168, 0.06), (0.06, 0.002, 0.012), 0.0005))
+    # the frame against the back
+    for x in (-0.11, 0.11):
+        p.append(tb(m["dark"], (x, -0.008, -0.2), (x, -0.008, 0.2), 0.009, 10))
+    for z in (-0.17, 0.17):
+        p.append(tb(m["dark"], (-0.11, -0.008, z), (0.11, -0.008, z), 0.008, 10))
+        p.append(bx(m["dark"], (-0.11, -0.03, z), (0.012, 0.04, 0.012), 0.002))
+        p.append(bx(m["dark"], (0.11, -0.03, z), (0.012, 0.04, 0.012), 0.002))
+    for x in (-0.09, 0.09):                                                                # strap stubs
+        p.append(bx(m["olive2"], (x, 0.0, 0.2), (0.05, 0.012, 0.06), 0.003, rot=(0.4, 0, 0)))
+        p.append(bx(m["olive2"], (x, 0.0, -0.19), (0.05, 0.012, 0.05), 0.003))
+    # the feed throat low on the right
+    p.append(bx(m["dark"], (0.16, -0.1, -0.13), (0.04, 0.07, 0.06), 0.004))
+    p.append(bx(m["black"], (0.182, -0.1, -0.135), (0.006, 0.05, 0.032), 0.001))
+    p.append(screw(m["steel"], (0.181, -0.075, -0.11)))
+    p.append(screw(m["steel"], (0.181, -0.125, -0.11)))
+    save(p, "MgPack", fname="mg_pack")
+
+def mg_link():
+    """One round of the minigun belt: brass case, copper bullet, a steel link holding it.
+    The round lies across the belt (+X, bullet to +X), the belt runs along +Y; pitch 12.5 mm.
+    Kept tiny in vertices - the game draws about eighty of them through one MultiMesh."""
+    reset(); m = M(); p = []
+    copper = mat2("Copper", (0.62, 0.32, 0.16), 0.3, 1.0)
+    p.append(tb(m["brass"], (-0.026, 0, 0), (0.016, 0, 0), 0.0052, 8))                    # the case
+    p.append(tb(m["brass"], (0.016, 0, 0), (0.022, 0, 0), 0.0052, 8, r2=0.0032))           # the neck
+    p.append(tb(copper, (0.022, 0, 0), (0.036, 0, 0), 0.0032, 8, r2=0.0006))               # the bullet
+    p.append(tb(m["dark"], (-0.012, 0, 0), (-0.004, 0, 0), 0.0062, 8))                     # link loops
+    p.append(tb(m["dark"], (0.004, 0, 0), (0.012, 0, 0), 0.0062, 8))
+    p.append(bx(m["dark"], (0.0, -0.005, -0.004), (0.006, 0.006, 0.003), 0.0005))         # the joint
+    save(p, "MgLink", fname="mg_link")
+
 ALL = dict(rifle=rifle, pistol=pistol, shotgun=shotgun, magnum=magnum, sniper=sniper, autocannon=autocannon,
            minigun=minigun, rocket=rocket, plasma_rifle=plasma_rifle, laser_pistol=laser_pistol,
            laser_rifle=laser_rifle, laser_cannon=laser_cannon, baton=baton, knife=knife, smoke=smoke,
            mine=mine, handheld=handheld, energo_nuz=energo_nuz, savle=savle, laser_minigun=laser_minigun,
            jet_laser_mg=jet_laser_mg, jet_laser_cannon=jet_laser_cannon, plasma_pistol=plasma_pistol,
-           plasma_cannon=plasma_cannon, plasma_minigun=plasma_minigun, plasma_grenade=plasma_grenade)
+           plasma_cannon=plasma_cannon, plasma_minigun=plasma_minigun, plasma_grenade=plasma_grenade, mg_pack=mg_pack, mg_link=mg_link)
 for k, f in ALL.items():
     if not ONLY or k in ONLY:
         f()

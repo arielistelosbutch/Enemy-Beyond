@@ -428,7 +428,7 @@ const SHOP := {
 	"rocket": 300, "rocket_ap": 380, "rocket_inc": 340, "grenade": 120, "smoke_grenade": 100, "mine": 180, "flare": 40, "medkit": 320,
 	"laser_pistol": 600, "laser_rifle": 1200, "laser_cannon": 1800, "laser_minigun": 2200, "energo_nuz": 450, "savle": 900,
 	"rifle": 500, "sniper": 900, "sniper_clip": 70, "shotgun": 500, "magnum": 440, "autocannon": 1200, "minigun": 1500, "rocket_launcher": 1300,
-	"knife": 120, "stun_baton": 360, "scanner": 600, "radio": 80, "nvg": 700, "plasma_rifle": 1800, "plasma_cell": 180, "plasma_pistol": 1200, "plasma_cannon": 3000, "plasma_minigun": 3200, "plasma_grenade": 400,
+	"knife": 120, "stun_baton": 360, "scanner": 600, "nvg": 700, "plasma_rifle": 1800, "plasma_cell": 180, "plasma_pistol": 1200, "plasma_cannon": 3000, "plasma_minigun": 3200, "plasma_grenade": 400,
 	"vesta": 600, "stit": 700, "stit_x": 1400, "pancir": 1300, "oblek": 2400, "sentry": 900,
 }
 const LOCKED_BY := {"mine": "zenijni", "sentry": "strazni_vez", "autocannon": "tezke", "ac_clip": "tezke",
@@ -667,6 +667,7 @@ func load_campaign() -> bool:
 				if not rid in done:
 					done.append(rid)
 		_merge_orders()          # (2026-11-22) the same item on several workshop lines -> one line
+		_radios_out()            # (2026-12-10) radios are on the belt now, not in the armoury
 		_workshop_eta()
 	active = not data.is_empty()
 	# (0.57) the game went down in the middle of a mission (Alt+F4, a crash): it is not waiting on
@@ -2645,7 +2646,22 @@ func rebuild(index: int, ftype: String) -> bool:
 func unlocked(item: String) -> bool:
 	return not LOCKED_BY.has(item) or researched(LOCKED_BY[item])
 
+## (2026-12-10, Ari) every soldier has the radio clipped to the vest: old saves had radios in the
+## armoury - they go back to the supplier (the price paid, 64 kr each).
+const RADIO_REFUND := 64
+func _radios_out() -> void:
+	var arm: Dictionary = data.get("armory", {})
+	var n := int(arm.get("radio", 0))
+	if n <= 0:
+		arm.erase("radio")
+		return
+	arm.erase("radio")
+	data["credits"] = int(data.get("credits", 0)) + n * RADIO_REFUND
+	_log("Vysílačky jsou teď napevno u pasu vojáků. %d× vysílačka ze skladu vrácena dodavateli (+%d kr)." % [n, n * RADIO_REFUND])
+
 func price(item: String) -> int:
+	if not SHOP.has(item):
+		return 0
 	var p: float = float(SHOP[item]) * econ() * SHOP_K
 	if String(Game.ITEMS.get(item, {}).get("type", "")) in ["ammo", "grenade", "flare", "medkit"]:
 		p *= pow(0.9, count("sklad"))
@@ -3211,8 +3227,8 @@ func made_at(item: String) -> float:
 
 ## What every mercenary gets from the base for nothing (0.50: only the basics; the rest is bought,
 ## takes days to arrive, and whatever is not brought back from a mission is gone).
-const ALLOT := {"pistol": 1, "pistol_clip": 2, "rifle": 1, "rifle_clip": 2, "knife": 1, "radio": 4, "flare": 2, "medkit": 1}
-const ALLOT_VETERAN := {"pistol": 1, "pistol_clip": 1, "rifle": 1, "rifle_clip": 1, "knife": 1, "radio": 4, "flare": 1}
+const ALLOT := {"pistol": 1, "pistol_clip": 2, "rifle": 1, "rifle_clip": 2, "knife": 1, "flare": 2, "medkit": 1}
+const ALLOT_VETERAN := {"pistol": 1, "pistol_clip": 1, "rifle": 1, "rifle_clip": 1, "knife": 1, "flare": 1}
 ## The armory a new campaign starts with (bought by the council - lose it and it is gone).
 const START_ARMORY := {"rifle_clip": 6, "pistol_clip": 4, "grenade": 4, "smoke_grenade": 2, "medkit": 2, "vesta": 2, "shotgun": 1, "shells": 3, "scanner": 1, "rocket_launcher": 1, "rocket": 2, "nvg": 1, "stit": 1}
 ## What the black market pays for alien things (credits, before difficulty).

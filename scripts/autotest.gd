@@ -117,6 +117,8 @@ func _process(delta: float) -> void:
 		"alholdshot": preload("res://scripts/autotest_alanim.gd").alholdshot(self, p)
 		"altune": preload("res://scripts/autotest_alanim.gd").altune(self, p)
 		"shouldershot": preload("res://scripts/autotest_shoulder.gd").run(self, p)
+		"beltshot": preload("res://scripts/autotest_belt.gd").run(self, p)
+		"beltfeed": preload("res://scripts/autotest_belt.gd").feed(self, p)
 		"radiosprint": preload("res://scripts/autotest_shoulder.gd").radio(self, p)
 		"dazetest", "dazebase": preload("res://scripts/autotest_daze.gd").run(self, p)
 		"quiettest": preload("res://scripts/autotest_quiet.gd").run(self, p)

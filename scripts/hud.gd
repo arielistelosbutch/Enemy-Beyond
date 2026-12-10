@@ -1748,7 +1748,7 @@ func _keys_text(p: Node) -> String:
 		k.call("firemode") + "    dávky / jednotlivé rány, délka dávky, druh nábojů",
 		k.call("talk") + "    držet = mluvit (nahlas, kdo je blízko)",
 		k.call("mic_toggle") + "    mikrofon stále zapnutý / vypnout (%s)" % ("ZAPNUTO" if Game.mic_live else "vypnuto"),
-		"" if p.drone_radar() else k.call("radio_talk") + "  držet = vysílačka (%s)" % ("helma" if Game.has_research("vysilacky") else where.call("radio")),
+		"" if p.drone_radar() else k.call("radio_talk") + "  držet = vysílačka (%s)" % ("helma" if Game.has_research("vysilacky") else "opasek"),
 		"%s  kleknout   %s  lehnout   %s  sprint   %s / %s  držet = náklon za roh" % [k.call("crouch"), k.call("prone"), k.call("sprint"), k.call("lean_left"), k.call("lean_right")],
 	]
 	return "\n".join(lines.filter(func(x): return x != ""))
@@ -1845,7 +1845,10 @@ func _refresh_inventory() -> void:
 		if not it.is_empty():
 			if it.has("loaded"): cnt = "%d/%d" % [int(it["loaded"]), Game.mag_size(it["id"])]
 			elif it.has("uses"): cnt = "%dx" % int(it["uses"])
-		UiSkin.item_tile(b, it.get("id", ""), "(prázdné)" if it.is_empty() else Game.ITEMS[it["id"]]["short"], key, cnt)
+		var empty_txt := "(bedna MG)" if Game.can_slot(s, p.inv) else "(prázdné)"
+		UiSkin.item_tile(b, it.get("id", ""), empty_txt if it.is_empty() else Game.ITEMS[it["id"]]["short"], key, cnt)
+		if s.begins_with("p"):
+			b.tooltip_text = "bedna minigunu - jen kontejnery MG, minigun z nich bere sám" if Game.can_slot(s, p.inv) else ""
 		b.modulate = Color(1.6, 1.4, 0.6) if s == held_slot else Color(1, 1, 1)
 	var w: float = p.carried_weight()      # (2026-11-29) parts on the guns included, tenths of a kilo
 	var cap := Game.carry_cap(p.merc)
