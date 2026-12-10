@@ -151,6 +151,288 @@ static func haycow(at: Node, p: Node) -> void:
 	at.out(r)
 	at.get_tree().quit()
 
+## --bush=1 (2026-12-10, Ari: „zničitelnost křoví - průstřely skrze křoví a po chvilce shořelo na
+## rovinu"): keře (v_bush, v_bush2, v_bush_jungle) nemají kolizi, střela jimi projde.
+##  1) puška 6 ran skrz keř (skutečné výstřely přes _pl_shoot -> _shot_fx) -> průstřely v jeho
+##     vlastním materiálu, keř pořád stojí; kulka nekončí v keři (paprsek ho nezná)
+##  2) laserová puška skrz jiný keř -> hoří; zkrácené dohoření -> strniště (výška < 20 %) a saze
+##  3) výbuch u třetího keře -> rozervaný (výška < 50 %)
+##  4) oheň vedle čtvrtého keře -> chytne do 6 s
+##  5) střela vetřelců keřem (Bolt.bolt_pass) -> jeden průstřel za průlet
+## --bush=shots (s oknem) uloží snímky user://bush_<n>.png; --bush=stress měří snímky: klid,
+## 20 s kulomet do keřů, 12 hořících keřů.
+## RESULT bushtest bushes B holes H standing S pass P laser_burn L stubble T scorch C torn R fire_spread F bolt O
+static func _bush_spot(p: Node, c: Vector3, dist: float) -> bool:
+	var space: PhysicsDirectSpaceState3D = p.get_world_3d().direct_space_state
+	for k in 12:
+		var a := k * TAU / 12.0
+		var spot := c + Vector3(sin(a), 0, cos(a)) * dist
+		var dq := PhysicsRayQueryParameters3D.create(spot + Vector3(0, 4, 0), spot + Vector3(0, -4, 0), Game.WORLD)
+		var dh := space.intersect_ray(dq)
+		if dh.is_empty():
+			continue
+		spot.y = (dh.position as Vector3).y
+		var q := PhysicsRayQueryParameters3D.create(spot + Vector3(0, 1.6, 0), c, Game.WORLD | Game.GLASS)
+		q.exclude = [p.get_rid()]
+		if not space.intersect_ray(q).is_empty():
+			continue
+		p.global_position = spot + Vector3(0, 0.05, 0)
+		p.velocity = Vector3.ZERO
+		return true
+	return false
+
+static func _snap(at: Node, name: String) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	await RenderingServer.frame_post_draw
+	at.get_viewport().get_texture().get_image().save_png("user://bush_%s.png" % name)
+
+static func bush(at: Node, p: Node) -> void:
+	var m: Node = at.m()
+	var W: Node = m.wreck
+	var mode := Game.cmd_arg("bush", "1")
+	var bl := []
+	for i in W.count():
+		if W.kind[i] == "bush": bl.append(i)
+	at.out("[BUSH] keřů %d" % bl.size())
+	if mode == "stress":
+		await bush_stress(at, p, bl)
+		return
+	if mode == "hedge":
+		await hedge(at, p)
+		return
+	var res := {"holes": 0, "standing": false, "pass": false, "laser_burn": false, "stubble": false, "scorch": false, "torn": false, "fire_spread": false, "bolt": false}
+	var used := []
+	var pick := func(min_d: float) -> int:
+		for i in bl:
+			if i in used or W.state[i] != W.OK: continue
+			var far := true
+			for j in used:
+				if W.base[i].distance_to(W.base[j]) < min_d: far = false
+			if far and _bush_spot(p, W._bush_c[W._bushes.find(i)], 6.0):
+				used.append(i)
+				return i
+		return -1
+	# 1) puška
+	var b1: int = pick.call(0.0)
+	if b1 >= 0:
+		var c: Vector3 = W._bush_c[W._bushes.find(b1)]
+		await at.get_tree().create_timer(1.2).timeout
+		await _snap(at, "0_pred")
+		await _fire(at, p, "rifle", c, 6, 0.2)
+		await at.get_tree().create_timer(0.4).timeout
+		res["holes"] = (W._holes.get(b1, []) as Array).size()
+		res["standing"] = W.state[b1] == W.OK
+		var q := PhysicsRayQueryParameters3D.create(p.cam.global_position, c, Game.WORLD | Game.GLASS | 4)
+		q.exclude = [p.get_rid()]
+		var h: Dictionary = (p as Node3D).get_world_3d().direct_space_state.intersect_ray(q)
+		res["pass"] = h.is_empty() or not (h.collider as Node).has_meta("wreck")
+		await _snap(at, "1_prustrely")
+		at.out("[BUSH] puška: průstřelů %d, stav %d, materiálů %d" % [res["holes"], W.state[b1], (W._bmats.get(b1, []) as Array).size()])
+	# 2) laser
+	var b2: int = pick.call(8.0)
+	if b2 >= 0:
+		var c2: Vector3 = W._bush_c[W._bushes.find(b2)]
+		var w2: Node3D = W.nodes[b2]
+		var y0 := w2.scale.y
+		for k in 4:
+			await _fire(at, p, "laser_rifle", c2, 1, 0.25)
+			if W.state[b2] == W.BURN: break
+		res["laser_burn"] = W.state[b2] == W.BURN
+		await at.get_tree().create_timer(3.0).timeout
+		await _snap(at, "2_hori")
+		W._until[b2] = W._t + 0.5
+		await at.get_tree().create_timer(2.0).timeout
+		res["stubble"] = W.state[b2] == W.GONE and is_instance_valid(w2) and w2.scale.y < y0 * 0.2
+		var dec := 0
+		for d in m.find_children("*", "Decal", true, false):
+			if (d as Node3D).global_position.distance_to(W.base[b2]) < 1.0: dec += 1
+		res["scorch"] = dec > 0
+		await _snap(at, "3_strniste")
+		at.out("[BUSH] laser: stav %d výška %.2f -> %.2f saze %d" % [W.state[b2], y0, w2.scale.y if is_instance_valid(w2) else -1.0, dec])
+	# 3) výbuch
+	var b3: int = pick.call(8.0)
+	if b3 >= 0:
+		var w3: Node3D = W.nodes[b3]
+		var y3 := w3.scale.y
+		m.explode(W.base[b3] + Vector3(0.8, 0.2, 0), 6.5, 100.0, "-", false)
+		await at.get_tree().create_timer(0.8).timeout
+		res["torn"] = W.state[b3] != W.OK and w3.scale.y < y3 * 0.5
+		at.out("[BUSH] výbuch: stav %d výška %.2f -> %.2f" % [W.state[b3], y3, w3.scale.y])
+	# 4) oheň vedle
+	var b4: int = pick.call(10.0)
+	if b4 >= 0:
+		var nf: int = m.fires.size()
+		m.ignite(W.base[b4] + Vector3(1.5, 0, 0), 1.0)
+		var t0 := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - t0 < 10000 and W.state[b4] != W.BURN:
+			await at.get_tree().create_timer(0.25).timeout
+		res["fire_spread"] = W.state[b4] == W.BURN
+		at.out("[BUSH] oheň vedle: ohňů %d -> %d, žár %.0f, stav %d za %.1f s" % [nf, m.fires.size(), W.heat[b4], W.state[b4], (Time.get_ticks_msec() - t0) / 1000.0])
+	# 5) střela vetřelců
+	var b5: int = pick.call(4.0)
+	if b5 >= 0:
+		var c5: Vector3 = W._bush_c[W._bushes.find(b5)]
+		var done := {}
+		var a := c5 + Vector3(-4, 0, 0)
+		for k in 16:
+			W.bolt_pass(a + Vector3(0.5 * k, 0, 0), a + Vector3(0.5 * (k + 1), 0, 0), false, 10.0, a, done)
+		res["bolt"] = (W._holes.get(b5, []) as Array).size() == 1
+	var r := "RESULT bushtest bushes %d" % bl.size()
+	for k in res:
+		r += " %s %s" % [k, str(res[k])]
+	at.out(r)
+	at.get_tree().quit()
+
+## (10. 12., Ari: „myslel jsem i ty dlouhé živé ploty“) --bush=hedge: úseky živého plotu a okraj mapy.
+static func hedge(at: Node, p: Node) -> void:
+	var m: Node = at.m()
+	var W: Node = m.wreck
+	var hl := []
+	var edges := []
+	for i in W.count():
+		if W.kind[i] == "hedge": hl.append(i)
+		elif W.kind[i] == "edge": edges.append(i)
+	at.out("[HEDGE] úseků %d, okrajů %d, krytů %d" % [hl.size(), edges.size(), (m.map["cover"] as Array).size()])
+	var res := {"holes": 0, "blocks": false, "laser_burn": false, "stubble": false, "open": false, "scorch": false, "torn": false, "torn_open": false, "fire_spread": false, "cover_gone": false, "edge_holes": 0, "edge_ok": false}
+	var used := []
+	var space: PhysicsDirectSpaceState3D = (p as Node3D).get_world_3d().direct_space_state
+	var ctr := func(i: int) -> Vector3:
+		return W._hb_c[W._hedges.find(i)]
+	var body := func(i: int) -> Node:
+		if W.nodes[i] is StaticBody3D:
+			return W.nodes[i]
+		for sb in (W.nodes[i] as Node).find_children("*", "StaticBody3D", true, false):
+			return sb
+		var hn := W.nodes[i] as Node
+		var b = hn.get_meta("hedge_body") if hn.has_meta("hedge_body") else null
+		return b if b != null and is_instance_valid(b) else null
+	var pick := func(min_d: float) -> int:
+		for i in hl:
+			if i in used or W.state[i] != W.OK: continue
+			var far := true
+			for j in used:
+				if W.base[i].distance_to(W.base[j]) < min_d: far = false
+			if far and _stand(p, ctr.call(i) + Vector3(0, -0.2, 0), 6.0, W.nodes[i]):
+				used.append(i)
+				return i
+		return -1
+	var cov0: int = (m.map["cover"] as Array).size()
+	# 1) puška do plotu: díry, plot dál stojí a kryje
+	var h1: int = pick.call(0.0)
+	if h1 >= 0:
+		var c: Vector3 = ctr.call(h1) + Vector3(0, -0.2, 0)
+		await at.get_tree().create_timer(1.2).timeout
+		await _fire(at, p, "rifle", c, 6, 0.2)
+		await at.get_tree().create_timer(0.4).timeout
+		res["holes"] = (W._holes.get(h1, []) as Array).size()
+		var q := PhysicsRayQueryParameters3D.create(p.cam.global_position, c, Game.WORLD | Game.GLASS)
+		q.exclude = [p.get_rid()]
+		var h := space.intersect_ray(q)
+		res["blocks"] = W.state[h1] == W.OK and not h.is_empty() and (h.collider as Node).has_meta("wreck") and int(h.collider.get_meta("wreck")) == h1
+		await _snap(at, "h1_prustrely")
+		at.out("[HEDGE] puška: děr %d, stav %d, kryje %s" % [res["holes"], W.state[h1], str(res["blocks"])])
+	# 2) laser: hoří, pak strniště, cesta volná, kryt pryč
+	var h2: int = pick.call(6.0)
+	if h2 >= 0:
+		var w2: Node3D = W.nodes[h2]
+		var c2: Vector3 = ctr.call(h2) + Vector3(0, -0.2, 0)
+		for k in 5:
+			await _fire(at, p, "laser_rifle", c2, 1, 0.25)
+			if W.state[h2] == W.BURN: break
+		res["laser_burn"] = W.state[h2] == W.BURN
+		await at.get_tree().create_timer(3.0).timeout
+		await _snap(at, "h2_hori")
+		W._until[h2] = W._t + 0.5
+		await at.get_tree().create_timer(2.0).timeout
+		res["stubble"] = W.state[h2] == W.GONE and is_instance_valid(w2) and w2.scale.y < 0.2
+		res["open"] = body.call(h2) == null
+		var dec := 0
+		for d in m.find_children("*", "Decal", true, false):
+			if W._dist(h2, (d as Node3D).global_position) < 0.5: dec += 1
+		res["scorch"] = dec > 0
+		var near_cov := 0
+		for cp in m.map["cover"]:
+			if W._dist(h2, cp) < 1.25: near_cov += 1
+		res["cover_gone"] = near_cov == 0 and (m.map["cover"] as Array).size() < cov0
+		await _snap(at, "h3_strniste")
+		at.out("[HEDGE] laser: stav %d výška %.2f tělo %s saze %d krytů %d -> %d" % [W.state[h2], w2.scale.y, str(body.call(h2)), dec, cov0, (m.map["cover"] as Array).size()])
+	# 3) výbuch: rozervaný a průchozí
+	var h3: int = pick.call(6.0)
+	if h3 >= 0:
+		var w3: Node3D = W.nodes[h3]
+		m.explode(W.base[h3] + Vector3(0, 0.3, 0) + (Vector3(0, 0, 1.0) if W._hb_h[W._hedges.find(h3)].x > W._hb_h[W._hedges.find(h3)].z else Vector3(1.0, 0, 0)), 6.5, 100.0, "-", false)
+		await at.get_tree().create_timer(0.8).timeout
+		res["torn"] = W.state[h3] != W.OK and w3.scale.y < 0.5
+		res["torn_open"] = body.call(h3) == null
+		at.out("[HEDGE] výbuch: stav %d výška %.2f tělo %s" % [W.state[h3], w3.scale.y, str(body.call(h3))])
+	# 4) oheň u konce úseku
+	var h4: int = pick.call(8.0)
+	if h4 >= 0:
+		var hh: Vector3 = W._hb_h[W._hedges.find(h4)]
+		var end: Vector3 = W.base[h4] + (Vector3(hh.x + 1.2, 0, 0) if hh.x > hh.z else Vector3(0, 0, hh.z + 1.2))
+		m.ignite(end, 1.0)
+		var t0 := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - t0 < 10000 and W.state[h4] != W.BURN:
+			await at.get_tree().create_timer(0.25).timeout
+		res["fire_spread"] = W.state[h4] == W.BURN
+		at.out("[HEDGE] oheň u konce: žár %.0f stav %d za %.1f s" % [W.heat[h4], W.state[h4], (Time.get_ticks_msec() - t0) / 1000.0])
+	# 5) okraj mapy: průstřely, nic jiného
+	if not edges.is_empty():
+		var e: int = edges[0]
+		var ec: Vector3 = W._hb_c[W._hedges.find(e)]
+		var eh: Vector3 = W._hb_h[W._hedges.find(e)]
+		var inward := Vector3(0, 0, 1) if eh.x > eh.z and ec.z < 1.0 else (Vector3(0, 0, -1) if eh.x > eh.z else (Vector3(1, 0, 0) if ec.x < 1.0 else Vector3(-1, 0, 0)))
+		var aim: Vector3 = Vector3(m.map["size"] * 0.5 if eh.x > eh.z else ec.x, 1.4, ec.z if eh.x > eh.z else m.map["size"] * 0.5) + inward * (eh.z if eh.x > eh.z else eh.x)
+		var spot: Vector3 = aim + inward * 7.0
+		var dq := PhysicsRayQueryParameters3D.create(spot + Vector3(0, 4, 0), spot + Vector3(0, -4, 0), Game.WORLD)
+		var dh := space.intersect_ray(dq)
+		if not dh.is_empty():
+			p.global_position = (dh.position as Vector3) + Vector3(0, 0.05, 0)
+		await _fire(at, p, "rifle", aim, 4, 0.2)
+		m.explode(aim, 6.5, 100.0, "-", false)
+		await at.get_tree().create_timer(0.5).timeout
+		res["edge_holes"] = (W._holes.get(e, []) as Array).size()
+		res["edge_ok"] = W.state[e] == W.OK and body.call(e) != null
+	var r := "RESULT hedgetest hedges %d" % hl.size()
+	for k in res:
+		r += " %s %s" % [k, str(res[k])]
+	at.out(r)
+	at.get_tree().quit()
+
+static func bush_stress(at: Node, p: Node, bl: Array) -> void:
+	var m: Node = at.m()
+	var W: Node = m.wreck
+	await at.get_tree().create_timer(1.0).timeout
+	var calm: Array = await _frames(at, 6.0)
+	# kulomet do nejbližších keřů
+	var shoot := []
+	for i in bl:
+		if shoot.size() < 4 and _bush_spot(p, W._bush_c[W._bushes.find(i)], 7.0):
+			shoot.append(i)
+	var t0 := Time.get_ticks_msec()
+	var fire_fr := []
+	var k := 0
+	while Time.get_ticks_msec() - t0 < 20000 and not shoot.is_empty():
+		var i: int = shoot[k % shoot.size()]
+		var c: Vector3 = W._bush_c[W._bushes.find(i)]
+		_bush_spot(p, c, 7.0)
+		var t1 := Time.get_ticks_usec()
+		await _fire(at, p, "minigun", c, 10, 0.05)
+		fire_fr.append((Time.get_ticks_usec() - t1) / 10000.0)
+		k += 1
+	var shot: Array = await _frames(at, 2.0)
+	var lit := 0
+	for i in bl:
+		if lit < 12 and W.state[i] == W.OK:
+			W.hit(i, 200.0, "plasma", true, W.base[i] + Vector3(5, 0, 0))
+			lit += 1
+	var burn: Array = await _frames(at, 12.0)
+	var holes := 0
+	for i in W._holes: holes += (W._holes[i] as Array).size()
+	at.out("RESULT bushstress bushes %d lit %d holes %d calm %.1f/%.1f/%.1f burn %.1f/%.1f/%.1f (průměr/99 %%/max ms)" % [bl.size(), lit, holes, calm[0], calm[1], calm[2], burn[0], burn[1], burn[2]])
+	at.get_tree().quit()
+
 ## wreckhost + wreckclient: klient střílí (zásah jde hostiteli), na konci oba vypíšou stav
 ## všech stromů a aut - musí být stejný (a strom u klienta leží).
 static func coop(at: Node, p: Node) -> void:
@@ -215,6 +497,9 @@ static func run(at: Node, p: Node) -> void:
 	await at.get_tree().create_timer(0.5).timeout
 	if Game.cmd_arg("haycow", "") == "1":
 		await haycow(at, p)
+		return
+	if Game.cmd_arg("bush", "") != "":
+		await bush(at, p)
 		return
 	if Game.cmd_arg("stress", "") == "1":
 		p.global_position += Vector3(0, 0, 0)

@@ -439,6 +439,9 @@ func _pl_physics_process(delta: float) -> void:
 	if airborne:
 		velocity = Vector3.ZERO      # hovering on a roof / in a window
 		return
+	if _glide_t > 0.0:
+		_glide(delta)                # (2026-12-10) jammed for good: on along the path past whatever holds it
+		return
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	else:
@@ -2335,7 +2338,8 @@ func _go(p: Vector3) -> void:
 		if Game.autotest() != "": print("[ACT] %s leaves %s (state %d)" % [name, ACTS[activity], state])
 		activity = 0         # off somewhere else: the job is left
 	if tac == "levit" and not flying and not dead and multiplayer.is_server() \
-			and (airborne or (state == S.COMBAT and global_position.distance_to(p) > 7.0)):
+			and (airborne or (state == S.COMBAT and global_position.distance_to(p) > 7.0) or global_position.y - p.y > 4.0):
+		# (the last: left on a roof after a flight that did not come off - no stairs up there, it sat there for good)
 		if _jet_to(p):      # in a fight it does not walk: it flies (where the air is open)
 			return
 		airborne = false    # no way through the air from here: down, and on foot
@@ -4089,6 +4093,9 @@ var _full_h := 0.0
 var squeezed := false
 var _push_t := 0.0
 var _pin_t := 0.0
+var _prog_t := 0.0
+var _prog_at := Vector3.INF
+var _prog_bad := false
 var _sqz_chk := 0.0
 var _sqz_n := 0               # (for the tests: how many times it had to squeeze)
 var _detour_until := -1.0
@@ -4100,29 +4107,50 @@ var _detour_n := 0
 ## floats on its voxels) and the agent takes a point as reached only within path_desired_distance in 3D:
 ## at a doorstep or a stair the next point sat right above the alien, 0.4 m up, never "reached" - it
 ## jittered on the spot for good (test squeeze: even a Šedivák). Points it already stands under are skipped.
+## (2026-12-10) A skipped point stays skipped (_steer_i) while it walks the same path: 0.31 m past the
+## point the agent - still counting it as not reached - sent it back, at 0.29 m on again, to and fro
+## for good (the town's allotment, every race).
+var _steer_path := PackedVector3Array()
+var _steer_i := -1
 func _steer() -> Vector3:
 	var nxt := agent.get_next_path_position()
 	if _sqz_off:
 		return nxt
 	var me := global_position
-	if Vector2(nxt.x - me.x, nxt.z - me.z).length() > 0.3:
+	var i := agent.get_current_navigation_path_index()
+	if _steer_i <= i and Vector2(nxt.x - me.x, nxt.z - me.z).length() > 0.3:
 		return nxt
 	var path := agent.get_current_navigation_path()
-	for k in range(agent.get_current_navigation_path_index() + 1, path.size()):
+	if path != _steer_path:
+		_steer_path = path
+		_steer_i = -1
+	for k in range(maxi(i, _steer_i), path.size()):
 		var q: Vector3 = path[k]
 		if Vector2(q.x - me.x, q.z - me.z).length() > 0.3:
+			_steer_i = k
 			return q
+	_steer_i = path.size()
 	return goal
 
 ## true = it has pushed hard for a while (even squeezed): time to step aside.
 func _push_check(speed: float, delta: float) -> bool:
-	if squeezed:
+	# (2026-12-10, test obstacles) the Bijec and the Ještěřan are 2.1 m tall and a doorway is 2.1: at
+	# every door they bumped their head into the lintel, squeezed, grew again under it, bumped again - 3-5 s
+	# a door. So a big body looks half a metre ahead and ducks before it gets there, and stands up again
+	# only when there is room here and ahead.
+	if _cap and speed > 0.3 and (_full_r > SQZ_R + 0.005 or _full_h > SQZ_H + 0.05):
 		_sqz_chk -= delta
 		if _sqz_chk <= 0.0:
-			_sqz_chk = 0.35
-			if _room_for(_full_r, _full_h):
+			_sqz_chk = 0.2
+			var ahead := Vector3(velocity.x, 0, velocity.z).normalized() * maxf(0.5, speed * 0.2 + 0.25)
+			var free := _room_for(_full_r, _full_h, ahead) and (not squeezed or _room_for(_full_r, _full_h))
+			if free and squeezed:
 				_set_capsule(_full_r, _full_h)
 				squeezed = false
+			elif not free and not squeezed:
+				_set_capsule(minf(_full_r, SQZ_R), minf(_full_h, SQZ_H))
+				squeezed = true
+				_sqz_n += 1
 	var walled := false        # (the floor is a slide collision too: only walls, edges, lintels count)
 	for k in get_slide_collision_count():
 		if get_slide_collision(k).get_normal().y < 0.6:
@@ -4139,7 +4167,22 @@ func _push_check(speed: float, delta: float) -> bool:
 			global_position += Vector3(0, 0.06, 0) + fw * 0.04
 	else:
 		_pin_t = 0.0
-	var pushing := walled and speed > 0.3 and real < speed * 0.3
+	# (2026-12-10) shaken against a corner (a chopping block, the edge of a heap of rubble) the speed
+	# jumps between 0 and 5 m/s and it stays where it is - the timer never filled and it never stepped
+	# aside. So also: how far it really got over the last half second.
+	if mission.t - _prog_last > 0.3:
+		_prog_t = 0.0          # (it stood for a while, on purpose)
+		_prog_at = global_position
+	_prog_last = mission.t
+	_prog_t += delta
+	if _prog_t >= 0.5:
+		_prog_bad = speed > 0.3 and Vector2(global_position.x - _prog_at.x, global_position.z - _prog_at.z).length() < speed * _prog_t * 0.25
+		_prog_at = global_position
+		_prog_t = 0.0
+		if _jammed(_prog_bad):
+			_push_t = 0.0
+			return true
+	var pushing := walled and speed > 0.3 and (real < speed * 0.3 or _prog_bad)
 	if not pushing:
 		_push_t = maxf(0.0, _push_t - delta * 2.0)
 		return false
@@ -4156,6 +4199,88 @@ func _push_check(speed: float, delta: float) -> bool:
 		return true
 	return false
 
+## (2026-12-10, Ari: „potřebuju, aby cizáci fungovali dobře“; test obstacles, all kinds of things on all
+## maps.) The last word against standing somewhere like a sitting duck, whatever the reason (wedged
+## between two slopes, a capsule too thin to squeeze any more, rocking on a mound without touching a
+## wall): three half-seconds in a row it wants to walk and gets nowhere = a step aside; and when that did
+## not help (again within 2 m of the same place) it slides on along its own path for a metre
+## or so without minding the props (_glide). The path itself never leads through a wall or a shut door.
+var _prog_last := 0.0
+var _jam := 0
+var _jam_n := 0
+var _jam_at := Vector3.INF
+var _jam_t := 0.0
+var _glide_t := 0.0
+var _glide_path := PackedVector3Array()
+var _glide_i := 0
+var _glide_n := 0             # (for the tests)
+func _jammed(bad: bool) -> bool:
+	if _jam_at != Vector3.INF and (global_position.distance_to(_jam_at) > 2.0 or mission.t - _jam_t > 12.0):
+		_jam_at = Vector3.INF
+		_jam_n = 0
+	if not bad:
+		_jam = 0
+		return false
+	_jam += 1
+	if _jam < 3:
+		return false
+	_jam = 0
+	if _jam_at == Vector3.INF:
+		_jam_at = global_position
+		_jam_t = mission.t
+	_jam_n += 1
+	if _jam_n >= 2 and _glide_start():
+		_jam_n = 0
+		return false
+	return true
+
+func _glide_start() -> bool:
+	var to := goal if _resume_goal == Vector3.INF else _resume_goal
+	var nm := get_world_3d().navigation_map
+	var path := NavigationServer3D.map_get_path(nm, global_position, to, true)
+	if path.size() < 2 or Vector2(path[0].x - global_position.x, path[0].z - global_position.z).length() > 1.2:
+		return false
+	_resume_goal = Vector3.INF
+	goal = to
+	agent.target_position = to
+	_glide_path = path
+	_glide_i = 0
+	_glide_t = 2.5
+	_glide_n += 1
+	return true
+
+## One tick of sliding along the path (instead of move_and_slide). Ends where the body has room again.
+func _glide(delta: float) -> void:
+	_glide_t -= delta
+	velocity = Vector3.ZERO
+	var me := global_position
+	while _glide_i < _glide_path.size() and Vector2(_glide_path[_glide_i].x - me.x, _glide_path[_glide_i].z - me.z).length() < 0.12:
+		_glide_i += 1
+	if _glide_i >= _glide_path.size():
+		_glide_t = 0.0
+		return
+	var q: Vector3 = _glide_path[_glide_i]
+	var d := Vector3(q.x - me.x, 0, q.z - me.z)
+	var step := minf(d.length(), clampf(run_spd, 1.2, 2.4) * delta)
+	var np := me + d.normalized() * step
+	var ss := get_world_3d().direct_space_state
+	# a shut door, glass: not through those
+	var rq := PhysicsRayQueryParameters3D.create(me + Vector3(0, 0.9, 0), me + Vector3(0, 0.9, 0) + d.normalized() * 0.6, 64 | 128)
+	var rh := ss.intersect_ray(rq)
+	if not rh.is_empty() and not _open_door(rh["collider"]):
+		_glide_t = 0.0
+		return
+	# the floor under the new place (the path floats 0.2-0.4 m above it)
+	var py := lerpf(me.y + 0.3, q.y, clampf(step / maxf(d.length(), 0.01), 0.0, 1.0))
+	var fq := PhysicsRayQueryParameters3D.create(Vector3(np.x, maxf(py, me.y) + 0.35, np.z), Vector3(np.x, minf(py, me.y) - 1.0, np.z), 1)
+	var fh := ss.intersect_ray(fq)
+	np.y = move_toward(me.y, (fh["position"] as Vector3).y if not fh.is_empty() else me.y, 3.0 * delta)
+	global_position = np
+	_face(np + d, delta)
+	if _jam_at != Vector3.INF and global_position.distance_to(_jam_at) > 0.6 and _room_for(minf(_full_r, SQZ_R) if _cap else 0.3, minf(_full_h, SQZ_H) if _cap else 1.4):
+		_glide_t = 0.0
+		_jam_at = Vector3.INF
+
 func _set_capsule(r: float, h: float) -> void:
 	if _cap == null:
 		return
@@ -4163,8 +4288,18 @@ func _set_capsule(r: float, h: float) -> void:
 	_cap.height = maxf(h, r * 2.0 + 0.05)
 	_cs.position.y = _cap.height / 2.0
 
+## The leaf of an open door (aliens pass through those). (2026-12-10) Not get_collision_exceptions():
+## a door broken down leaves its freed body in that list - "body is null" errors in the log.
+func _open_door(col: Object) -> bool:
+	if mission == null or not "doors" in mission:
+		return false
+	for d in mission.doors:
+		if d["open"] and is_instance_valid(d["body"]) and d["body"] == col:
+			return true
+	return false
+
 ## Is there room for the whole body here (nothing of the world in the full capsule)?
-func _room_for(r: float, h: float) -> bool:
+func _room_for(r: float, h: float, off := Vector3.ZERO) -> bool:
 	var q := PhysicsShapeQueryParameters3D.new()
 	var c := CapsuleShape3D.new()
 	c.radius = r
@@ -4172,10 +4307,10 @@ func _room_for(r: float, h: float) -> bool:
 	q.shape = c
 	q.collision_mask = collision_mask
 	q.exclude = [get_rid()]
-	q.transform = Transform3D(Basis(), global_position + Vector3(0, c.height / 2.0 + 0.04, 0))
+	q.transform = Transform3D(Basis(), global_position + off + Vector3(0, c.height / 2.0 + (0.04 if off == Vector3.ZERO else 0.2), 0))
 	for hit in get_world_3d().direct_space_state.intersect_shape(q, 4):
 		var col: Object = hit.get("collider")
-		if col and not (col in get_collision_exceptions()):
+		if col and not _open_door(col):
 			return false
 	return true
 

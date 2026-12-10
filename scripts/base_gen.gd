@@ -77,7 +77,11 @@ func build(parent: Node3D, map_seed: int, params := {}) -> Dictionary:
 	_zfix()
 	Game.load_step(Game.BUILD_TILES_TO + 0.10)
 	if not params.get("no_nav", false):        # (the base screen's top-down picture needs no paths)
+		nav.set_meta("island", 30.0)
+		NavOutline.add_all(root)         # (2026-12-10: the paths go round the furniture, not over it)
+		NavOutline.add_slabs(root)
 		nav.bake_navigation_mesh(false)
+		_prune_paths()
 	Game.load_step(Game.BUILD_MAP_TO)
 	if Game.autotest() != "": print("[BASE] built %d ms" % (Time.get_ticks_msec() - _t0))
 	return info

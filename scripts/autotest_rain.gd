@@ -64,6 +64,7 @@ static func run(at: Node, p: Node) -> void:
 	await at.get_tree().create_timer(1.0).timeout
 	var gpu: bool = m.rain_gpu
 	at.out("[RAIN] gpu %s spot %s dir %s amount %d" % [gpu, feet, dir, m.rain.amount])
+	at.out("[RAIN] weather %s phase %s bg %s fog %s vfog %s" % [m.weather, m.phase(), m.env.background_color, m.env.fog_light_color, m.env.volumetric_fog_enabled])
 	var shots := DisplayServer.get_name() != "headless"
 	var img_on: Image
 	var img_off: Image
@@ -105,6 +106,7 @@ static func run(at: Node, p: Node) -> void:
 	await at.get_tree().create_timer(0.8).timeout
 	at._aim_at(p, outside + Vector3(0, 1.4, 0) - dir * 10.0)
 	await at.get_tree().create_timer(0.6).timeout
+	at.out("[RAIN] outside bg %s fog %s fogd %.3f vfogd %.3f" % [m.env.background_color, m.env.fog_light_color, m.env.fog_density, m.env.volumetric_fog_density])
 	if shots:
 		at._snap("rain_outside_back")
 	at.out("[RAIN] frame ms with rain %.2f without %.2f walking %.2f" % [ft_on, ft_off, walk_ft / steps])

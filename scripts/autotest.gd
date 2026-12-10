@@ -88,12 +88,24 @@ func _process(delta: float) -> void:
 		"wxshot": WEATHER.shots(self, p)
 		"pudcheck": WEATHER.pudcheck(self, p)
 		"scorchshot": WEATHER.scorch(self, p)
+		"blastshot": preload("res://scripts/autotest_boom.gd").run(self, p)
+		"burnshot": preload("res://scripts/autotest_boom.gd").burns(self, p)
+		"hitmarkshot": preload("res://scripts/autotest_hits.gd").run(self, p)
+		"casingshot": preload("res://scripts/autotest_boom.gd").casings(self, p)
 		"tracktest": WEATHER.tracks(self, p)
+		"ufosite": preload("res://scripts/autotest_ufosite.gd").site(self, p)
+		"snowshot": preload("res://scripts/autotest_snow.gd").run(self, p)
+		"grimeshot": preload("res://scripts/autotest_grime.gd").run(self, p)
+		"vmshot": preload("res://scripts/autotest_vm.gd").run(self, p)
+		"gearwear": preload("res://scripts/autotest_gear.gd").run(self, p)
+		"tracesshot": preload("res://scripts/autotest_traces.gd").run(self, p)
 		"lensshot": WEATHER.lens(self, p)
 		"ceiltest": CEIL.run(self, p)
 		"interiors": INTERIOR.run(self, p)
 		"yardtest": preload("res://scripts/autotest_yard.gd").run(self, p)
+		"towntest": preload("res://scripts/autotest_town.gd").run(self, p)
 		"farmtest": preload("res://scripts/autotest_farm.gd").run(self, p)
+		"lifetest", "lifehost", "lifeclient": preload("res://scripts/autotest_life.gd").run(self, p)
 		"overlaptest": preload("res://scripts/autotest_overlap.gd").run(self, p)
 		"wrecktest", "wreckhost", "wreckclient": preload("res://scripts/autotest_wreck.gd").run(self, p)
 		"spectate": preload("res://scripts/autotest_spectate.gd").run(self, p)
@@ -121,6 +133,9 @@ func _process(delta: float) -> void:
 		"nvgtest": preload("res://scripts/autotest_civnvg.gd").nvgtest(self, p)
 		"civstuck": preload("res://scripts/autotest_civnvg.gd").civstuck(self, p)
 		"squeeze": preload("res://scripts/autotest_squeeze.gd").run(self, p)
+		"obstacles": preload("res://scripts/autotest_obstacles.gd").run(self, p)
+		"newobj": preload("res://scripts/autotest_newobj.gd").run(self, p)
+		"newfight": preload("res://scripts/autotest_newobj.gd").fight(self, p)
 		"civlooks": preload("res://scripts/autotest_civnvg.gd").civlooks(self, p)
 		"radartest": FL.radar(self, p)
 		"tasktest": preload("res://scripts/autotest_task.gd").run(self, p)
@@ -135,6 +150,7 @@ func _process(delta: float) -> void:
 		"loadshots": FL.loadshots(self, p)
 		"navcache": PERF.navcache(self, p)
 		"farview": PERF.farview(self, p)
+		"gfxbench": preload("res://scripts/autotest_gfx.gd").run(self, p)
 		"mergeshot": PERF.mergeshot(self, p)
 		"evac":
 			if p and m().go and step == 0:
@@ -482,7 +498,7 @@ func _process(delta: float) -> void:
 			if t > 25.0:
 				out("RESULT players=%d aliens=%d" % [m().players().size(), m().aliens().size()])
 				get_tree().quit()
-	if t > (float(Game.cmd_arg("timeout", "1500")) if mode == "squeeze" else 300.0 if mode in ["sightshot", "scopelens", "lasttest", "lasthost", "lastclient", "marsdeep"] else 120.0) and mode != "campaign" and mode != "tactics" and mode != "dirtest":
+	if t > (float(Game.cmd_arg("timeout", "1500")) if mode in ["squeeze", "newobj", "newfight", "obstacles"] else 300.0 if mode in ["sightshot", "scopelens", "lasttest", "lasthost", "lastclient", "marsdeep"] else 120.0) and mode != "campaign" and mode != "tactics" and mode != "dirtest":
 		out("TIMEOUT")
 		get_tree().quit()
 

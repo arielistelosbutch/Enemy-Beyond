@@ -2323,7 +2323,7 @@ static func settings_ui(box: Control) -> void:
 	for i in 3:
 		shq.add_item(["Stíny: nízké (slabý počítač)", "Stíny: střední", "Stíny: vysoké (náročné)"][i])
 	shq.select(clampi(Game.shadows, 0, 2))
-	shq.item_selected.connect(func(i): Game.shadows = i; Game.save_settings())
+	shq.item_selected.connect(func(i): Game.shadows = i; Game.shadow_soft(); Game.save_settings())
 	shq.tooltip_text = "Od příští mise."
 	pg["gfx"].add_child(shq)
 	var dtq := OptionButton.new()
@@ -2335,6 +2335,21 @@ static func settings_ui(box: Control) -> void:
 	dtq.item_selected.connect(func(i): Game.detail = i; Game.save_settings())
 	dtq.tooltip_text = "Drobnosti a tráva se kreslí jen do určité vzdálenosti. Od příští mise."
 	pg["gfx"].add_child(dtq)
+	# (2026-12-09) obrazové efekty GfxFx: světlo v mlze, lesk mokra, vlnění vzduchu, vítr v bouřce, film; vysoké navíc světlo v místnostech
+	var fxq := OptionButton.new()
+	fxq.focus_mode = Control.FOCUS_NONE
+	fxq.add_theme_font_size_override("font_size", 9)
+	for i in 3:
+		fxq.add_item(["Efekty obrazu: vypnuto", "Efekty obrazu: střední", "Efekty obrazu: vysoké (náročné)"][i])
+	fxq.select(clampi(Game.fx, 0, 2))
+	fxq.item_selected.connect(func(i):
+		Game.fx = i
+		Game.save_settings()
+		var ms = (Engine.get_main_loop() as SceneTree).current_scene
+		if ms and ms.get("gfx") and is_instance_valid(ms.gfx):
+			ms.gfx.apply_level())
+	fxq.tooltip_text = "Světlo baterek a lamp v mlze a kouři, lesk mokrého povrchu, vlnění vzduchu nad ohněm, vítr v bouřce, jemné zrno. Vysoké přidá světlo v místnostech (stíny v koutech, odraz světla)."
+	pg["gfx"].add_child(fxq)
 	var hq := OptionButton.new()
 	hq.focus_mode = Control.FOCUS_NONE
 	hq.add_theme_font_size_override("font_size", 9)

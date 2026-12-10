@@ -200,8 +200,8 @@ func _ready() -> void:
 		cam.near = 0.05
 		head.add_child(cam)
 		cam.current = true
-		body.visible = false
 		label.visible = false
+		_self_shadow_init()
 		_build_viewmodel()
 		_update_held()
 		_warm_shot.call_deferred()
@@ -229,6 +229,21 @@ func _warm_shot() -> void:
 	fl.light_energy = 0.01
 	fl.omni_range = 2.0
 	holder.add_child(fl)
+	# (2026-12-10) the hot barrel's overlay and its smoke (GunWear), so the first long burst does not stutter
+	var gw := MeshInstance3D.new()
+	gw.mesh = _tracer_mesh
+	gw.material_override = Game.color_mat(Color(0.2, 0.2, 0.2))
+	var gwm := ShaderMaterial.new()
+	gwm.shader = GunWear.SHADER
+	gwm.set_shader_parameter("heat", 1.0)
+	gwm.set_shader_parameter("soot", 1.0)
+	gwm.set_shader_parameter("tip", holder.global_position)
+	gw.material_overlay = gwm
+	holder.add_child(gw)
+	var gq := MeshInstance3D.new()
+	gq.mesh = QuadMesh.new()
+	gq.material_override = GunWear.wisp_mat()
+	holder.add_child(gq)
 	if mission.has_method("warm_fx"):
 		mission.warm_fx(holder)       # (2026-11-27: i plameny, kouř a úlomky - první požár sekal)
 	if mission.get("wreck"):
@@ -239,6 +254,7 @@ func _warm_shot() -> void:
 		holder.queue_free()
 
 var body_gun: Node3D
+var _wear: Node                  # (2026-12-10) GunWear: hot and sooty barrels
 var _shown_gun := "-"
 var gear := 0              # synced bitmask: which equipment is visible on the body
 var merc_model: Node3D
@@ -334,6 +350,9 @@ func _build_body(data: Dictionary) -> void:
 	_apply_gear()
 	# (0.70) mud and blood on the clothes - every machine for itself
 	add_child(preload("res://scripts/uniform_dirt.gd").new())
+	# (2026-12-10) a hot, sooty barrel after a long burst - every machine for itself
+	_wear = GunWear.new()
+	add_child(_wear)
 
 ## First-person hands: sway with steps, kick on shots, swing when sprinting,
 ## a proper reload motion, and the slow settling of breath after a run.
@@ -1757,6 +1776,7 @@ const EMOTE_SIT := 20
 const EMOTE_SIT_OUT := 21
 const _WHEEL := preload("res://scripts/emote_wheel.gd")
 const StepUp := preload("res://scripts/step_up.gd")
+const HitMarks := preload("res://scripts/hit_marks.gd")
 var _wheel: Control
 var _wheel_hold := -1.0
 var _wheel_ids := []
@@ -1999,6 +2019,13 @@ func _show_items(r: String, l: String, back: String) -> void:
 	var fps: Node = gun_l.get_node_or_null("FpShield") if gun_l else null
 	if fps:
 		_shield_fp(fps)
+	for holder in [gun, gun_l]:
+		if holder:
+			_fp_all(holder)          # (2026-12-09) in front of walls, no shadow of its own
+	if _self_shadow:
+		for holder in [body_gun, body_l, body_back]:
+			if holder:
+				_self_mark(holder, not _self_full)
 	if back != "" and body_back:
 		var bk := Game.model(back)
 		Game.dress_gun(bk, back, merc)
@@ -2008,6 +2035,158 @@ func _show_items(r: String, l: String, back: String) -> void:
 ## (0.57) What is held in first person lives on its own render layer: the camera of a scope
 ## (looking out of the eyepiece) must not see the gun around it.
 const FP_LAYER := 1 << 19
+const SELF_LAYER := 1 << 16       # (2026-12-09) the own body seen only as a shadow
+
+## (2026-12-09, Ari: "zbraně prochází stěnou… jako moderní hry, aby ta zbraň byla mimo scénu")
+## Everything in the first-person view (gun, hands, shield, the hand that reloads, the backpack)
+## is drawn squeezed towards the camera (BaseMaterial3D z_clip_scale): the depth test puts it in
+## front of a wall it pokes into, its light and size stay where it really is. The materials are
+## copies (the 3rd-person guns share the same ones), made once per source material.
+## A/B: --oldvm=1 = as before (the gun goes into the wall).
+const Z_CLIP := 0.18
+static var _zclip_mats := {}
+static func zclip_mat(m: Material) -> Material:
+	if m == null or _zclip_src.has(m):
+		return m
+	if m is ShaderMaterial:
+		# the game's own world shaders (world.gdshader, world_metal.gdshader) have a z_clip uniform
+		var sh: Shader = (m as ShaderMaterial).shader
+		if sh == null or not sh.code.contains("uniform float z_clip"):
+			return m
+	elif not (m is BaseMaterial3D):
+		return m
+	if not _zclip_mats.has(m):
+		var d: Material = m.duplicate()
+		if d is ShaderMaterial:
+			(d as ShaderMaterial).set_shader_parameter("z_clip", Z_CLIP)
+		else:
+			(d as BaseMaterial3D).use_z_clip_scale = true
+			(d as BaseMaterial3D).z_clip_scale = Z_CLIP
+		_zclip_mats[m] = d
+		_zclip_src[d] = m
+	return _zclip_mats[m]
+static var _zclip_src := {}
+## The world's own material back (a copy of a first-person part dropped into the scene).
+static func unclip(m: Material) -> Material:
+	return _zclip_src.get(m, m)
+
+static func zclip_on() -> bool:
+	return Game.cmd_arg("oldvm", "") != "1"
+
+## The first-person mesh: no shadow of its own (the own soldier's whole body casts it now) and,
+## unless --oldvm=1, drawn in front of walls.
+func _fp_mesh(mi: GeometryInstance3D) -> void:
+	if Game.cmd_arg("oldself", "") != "1":
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if not zclip_on():
+		return
+	if mi is MeshInstance3D:
+		var m3 := mi as MeshInstance3D
+		if m3.material_override:
+			m3.material_override = zclip_mat(m3.material_override)
+		elif m3.mesh:
+			for i in m3.mesh.get_surface_count():
+				var cur: Material = m3.get_surface_override_material(i)
+				if cur == null:
+					cur = m3.mesh.surface_get_material(i)
+				var z := zclip_mat(cur)
+				if z != cur:
+					m3.set_surface_override_material(i, z)
+	elif mi.material_override:
+		mi.material_override = zclip_mat(mi.material_override)
+
+## Everything under n (added to the eyes' view outside _show_items: the reloading hand, the pack).
+func _fp_all(n: Node) -> void:
+	if n is GeometryInstance3D:
+		_fp_mesh(n)
+	for c in n.get_children():
+		_fp_all(c)
+
+## (2026-12-09, Ari: "hráč sám vidí svůj stín jen jako ty ruce… ať vidí stín, co vidí jeho
+## spoluhráči") The own soldier's body (the one the others see, animated the same way) stays
+## in the scene as a shadow only, on SELF_LAYER: the camera never draws it, the own lamp neither
+## lights it nor lets it cast (it sits in the head). The first-person gun and hands cast none.
+## A/B: --oldself=1 = as before (the body hidden, the hands cast the shadow).
+var _self_shadow := false
+var _self_mark_t := 0.0
+var _self_dt := 0.0
+var _self_odd := false
+var _self_gear := -1
+var _self_full := false            # seen by another camera (a test shot, a cutscene): the whole body
+func _self_shadow_init() -> void:
+	flash.light_cull_mask = 0xFFFFF & ~SHIELD_LAYER & ~SELF_LAYER
+	flash.shadow_caster_mask = 0xFFFFF & ~SHIELD_LAYER & ~SELF_LAYER
+	if Game.cmd_arg("oldself", "") == "1":
+		body.visible = false
+		return
+	body.visible = true
+	_self_shadow = true
+	_self_mark(body, true)
+
+## true = the own body as a shadow only, false = drawn whole (dead and watched by the spectator
+## camera, the test room's outside view).
+func show_self_body(whole: bool) -> void:
+	if not is_multiplayer_authority():
+		body.visible = whole
+		return
+	if whole:
+		body.visible = true
+		if _self_shadow:
+			_self_shadow = false
+			_self_mark(body, false)
+	elif Game.cmd_arg("oldself", "") == "1":
+		body.visible = false
+	else:
+		body.visible = true
+		_self_shadow = true
+		_self_full = false
+		_self_mark(body, true)
+
+func _self_mark(n: Node, shadow: bool) -> void:
+	if n is GeometryInstance3D and not (n is Label3D):
+		var g := n as GeometryInstance3D
+		if not g.has_meta("cs0"):
+			g.set_meta("cs0", g.cast_shadow)
+			g.set_meta("ly0", g.layers)
+		if shadow:
+			g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			g.layers = SELF_LAYER
+		else:
+			g.cast_shadow = g.get_meta("cs0")
+			g.layers = g.get_meta("ly0")
+	for c in n.get_children():
+		_self_mark(c, shadow)
+
+## Each physics frame of the own soldier: the shadow body moves like the others see it.
+func _self_visuals(delta: float) -> void:
+	if not _self_shadow or body == null or not body.visible:
+		return
+	# (výkon) jen stín: pohyby těla stačí každý druhý krok fyziky (30×/s), výbava jen při změně
+	_self_dt += delta
+	_self_odd = not _self_odd
+	if _self_odd and not _self_full:
+		return
+	var _pt := PerfLog.t0()
+	if gear != _self_gear:
+		_self_gear = gear
+		_apply_gear()
+	_animate_body(_self_dt)
+	_self_mark_t -= _self_dt
+	_self_dt = 0.0
+	PerfLog.took("voják._self_visuals", _pt)
+	if _self_mark_t <= 0.0:
+		_self_mark_t = 1.0            # (anything hung on the body later: worn gear, dirt…)
+		_self_mark(body, not _self_full)
+
+## Own body for another camera than the eyes (autotest shots, the test room mirror camera…):
+## drawn whole there, as a shadow only while the eyes look.
+func _process(_d: float) -> void:
+	if not _self_shadow or body == null:
+		return
+	var full := body.visible and get_viewport().get_camera_3d() != cam
+	if full != _self_full:
+		_self_full = full
+		_self_mark(body, not full)
 const SHIELD_LAYER := 1 << 18     # the shield from the eyes: the own flashlight does not light it
 
 ## The shield before the eyes: the own lamp (on the helmet or on the gun, a hand's width behind
@@ -2789,6 +2968,7 @@ func _pl_physics_process(delta: float) -> void:
 	# evac: E at the Kondor
 	gear = _gear_mask()
 	_viewmodel_motion(delta, Vector2(velocity.x, velocity.z).length())
+	_self_visuals(delta)
 	# evac: hold E for two seconds (no accidental take-offs)
 	# once you have held E for 2 s you stay "on board" until you step out (others can take their time)
 	var at_ship: bool = global_position.distance_to(mission.map["evac"]) < 3.5
@@ -3410,6 +3590,7 @@ func _scope_lens_setup() -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.layers = FP_LAYER
 	mi.position = (sg["at"] as Vector3) + Vector3(0, 0, LENS_BACK)
+	_lens_mat.set_shader_parameter("z_clip", Z_CLIP if zclip_on() else 1.0)
 	wm.add_child(mi)
 	_lens_sg = sg
 const LENS_BACK := 0.005
@@ -3679,6 +3860,13 @@ func _pl_shoot(slot: String, wp: Dictionary, rule: Dictionary) -> void:
 				_incendiary.rpc_id(1, "", hit.position)
 			if rule.has("splash"):
 				mission.explode.rpc_id(1, to, float(rule["splash"]), float(rule["damage"]) * 0.6, name, false)
+		if mission.get("wreck"):
+			# (10. 12.) horká střela skrz keř: žár / rána hostiteli (průstřely si kreslí každý sám z _shot_fx)
+			var bwid := String(wp["id"])
+			var b_laser: bool = Game.ITEMS[bwid].get("laser", false)
+			var b_plasma: bool = bwid.begins_with("plasma_") or rule.get("alien", false)
+			mission.wreck.bush_hot(from, to, base_dmg, "cannon" if bwid in WRECK_CANNON else ("laser" if b_laser else ("plasma" if b_plasma else "bullet")),
+				b_laser or b_plasma or rule.get("incendiary", false))
 		if i < 4:
 			tracers.append(to)
 	for to in tracers:
@@ -4357,10 +4545,21 @@ func _shot_fx(from: Vector3, to: Vector3, snd: String) -> void:
 
 func _pl_shot_fx(from: Vector3, to: Vector3, snd: String) -> void:
 	_fired_at = Time.get_ticks_msec() / 1000.0      # (every machine: the body's firing movement)
+	if mission and mission.get("wreck"):
+		# (10. 12.) průstřely keřů: každý počítač sám ze stejné stopy, takže u všech stejné
+		var bs := snd.trim_prefix(QUIET_MARK)
+		mission.wreck.bush_tracer(from, to, "plasma" if bs.begins_with("plasma") else ("laser" if bs.begins_with("laser") else ("pellet" if bs == "shotgun" else "bullet")))
 	from = _fx_muzzle(from)
+	if _wear:
+		_wear.shot(snd.trim_prefix(QUIET_MARK))
 	var quiet := snd.begins_with(QUIET_MARK)
 	if quiet:
 		snd = snd.substr(QUIET_MARK.length())
+	if mission and mission.get("life"):
+		mission.life.disturb(from, 7.0 if quiet else 45.0)     # (2026-12-10) ptáci vzlétnou
+	if mission and Casings.KIND.has(snd) and Game.cmd_arg("oldblast", "") != "1":
+		Casings.eject(mission, snd, from, to, velocity)      # (2026-12-09) nábojnice, jedno kreslení na misi
+	var hm_snd := snd      # (10. 12.) zbraň pro stopy zásahů (snd se níž maže)
 	var green := snd.begins_with("plasma")      # plasma, plasma_p, plasma_mg, plasma_cannon, plasma_heavy
 	if mission and mission.nvg_on:
 		mission.nvg_flash(from, (0.04 if quiet else 0.15) if is_multiplayer_authority() else (0.08 if quiet else 0.35))    # (0.72) a muzzle flash in the tube
@@ -4372,6 +4571,16 @@ func _pl_shot_fx(from: Vector3, to: Vector3, snd: String) -> void:
 			var pk: float = float(Game.PITCHED[snd][1]) if Game.PITCHED.has(snd) else 1.0
 			Game.play_cut(mission, snd, from, QUIET_DB, QUIET_PITCH * pk, QUIET_CUT)
 		snd = ""
+	# (2026-12-09) propálené místo, kam trefí plazma nebo laser (každý počítač sám, viz BlastFx.burn)
+	if snd.begins_with("plasma") or snd.begins_with("laser"):
+		var bk := "plasma"
+		if snd == "plasma_cannon" or snd == "plasma_heavy":
+			bk = "cannon"
+		elif snd == "laser_cannon":
+			bk = "lcannon"
+		elif snd.begins_with("laser"):
+			bk = "laser"
+		BlastFx.burn(mission, from, to, bk)
 	if snd == "laser_cannon":
 		_lc_fx(from, to)
 		return
@@ -4407,6 +4616,8 @@ func _pl_shot_fx(from: Vector3, to: Vector3, snd: String) -> void:
 	if mission:
 		# (0.65, 26. 11. 2026) dopad kulky podle povrchu a kulka, která prosviští kolem hlavy
 		Game.play_impact(mission, from, to, mission.map, -8.0 if quiet else -6.0)
+		if not (hm_snd.begins_with("laser") or hm_snd.begins_with("plasma")):
+			HitMarks.bullet(mission, from, to, hm_snd)      # (10. 12.) díry, třísky, jiskry, pavučinka na skle aut
 		if not is_multiplayer_authority():
 			_whiz_check(from, to)
 	# (0.72.5 výkon) stopa a záblesk: jedna sdílená síť (délka měřítkem) a jedno světlo u ústí
@@ -4929,6 +5140,7 @@ func _reload_hand(carry: String) -> Node3D:
 		Game.dress_hands(_rl_hand, merc.get("look", {}))
 		_rl_hand.top_level = true
 		cam.add_child(_rl_hand)
+		_fp_all(_rl_hand)
 	if carry != _rl_carry:
 		_rl_carry = carry
 		for c in _rl_hand.get_children():
@@ -4953,6 +5165,7 @@ func _reload_hand(carry: String) -> Node3D:
 				mm.transform = Transform3D(b0, local_c - b0 * gmag.get_aabb().get_center())
 				_rl_hand.add_child(mm)
 				cm0.queue_free()
+		_fp_all(_rl_hand)
 	return _rl_hand
 
 ## Zip open, then the hand rummages.
@@ -4983,6 +5196,7 @@ func _vm_pack(on: bool, delta: float) -> void:
 			mi.position = part[1]
 			_pack_node.add_child(mi)
 		cam.add_child(_pack_node)
+		_fp_all(_pack_node)
 	_pack_node.visible = true
 	var k := smoothstep(0.0, 1.0, _pack_t)
 	_pack_node.position = Vector3(0.0, -0.75, -0.3).lerp(Vector3(0.0, -0.29, -0.42), k)
@@ -5484,9 +5698,9 @@ func _drop_mag() -> void:
 	if gmag and gmag.mesh:
 		var mi := MeshInstance3D.new()
 		mi.mesh = gmag.mesh
-		mi.material_override = gmag.material_override
+		mi.material_override = unclip(gmag.material_override)
 		for si in gmag.get_surface_override_material_count():
-			mi.set_surface_override_material(si, gmag.get_surface_override_material(si))
+			mi.set_surface_override_material(si, unclip(gmag.get_surface_override_material(si)))
 		mi.layers = 1
 		m.add_child(mi)
 		at = gmag.global_transform
@@ -5850,6 +6064,11 @@ func _plasma_burst_fx(p: Vector3) -> void:
 
 func _explosion_fx(p: Vector3, size := 1.0) -> void:
 	Game.play_at(mission, "explosion_big", p, 4)
+	if Game.cmd_arg("oldblast", "") != "1":
+		# (2026-12-09) vrstvený výbuch z GPU částic, viz blast_fx.gd
+		BlastFx.spawn(mission, p, size, "big")
+		BlastFx.mark(mission, p, 1.3 * size)
+		return
 	var l := OmniLight3D.new()
 	l.light_color = Color(1.0, 0.6, 0.2)
 	l.light_energy = 8.0
@@ -7041,8 +7260,8 @@ func _spectate(delta: float) -> void:
 		spectator.mission = mission
 		mission.add_child(spectator)
 	if spectator != null and is_instance_valid(spectator) and spectator.active():
-		if not body.visible:
-			body.visible = true
+		if not body.visible or _self_shadow:
+			show_self_body(true)
 			_apply_gear()
 		_animate_body(delta)
 

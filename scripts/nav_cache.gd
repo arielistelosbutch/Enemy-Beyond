@@ -10,6 +10,7 @@ extends RefCounted
 ## tree_exiting), znovu se prochází jen kus nový nebo pohnutý (spadlá střecha: `touch`).
 ## Spojení všech kusů i pečení běží ve vlákně.
 const GROUP := "_nav_parse"
+const NavOutline := preload("res://scripts/nav_outline.gd")
 
 var nav: NavigationRegion3D
 var _geo := {}          # instance_id -> NavigationMeshSourceGeometryData3D (geometrie jednoho kusu)
@@ -103,12 +104,15 @@ func _pl_rebake() -> void:
 	_parse_new()
 	var parts: Array = _geo.values()
 	var nm: NavigationMesh = nav.navigation_mesh.duplicate()
+	var ends := NavOutline.link_ends(nav)
+	var under := float(nav.get_meta("island", NavOutline.ISLAND))
 	_busy = true
 	_task = WorkerThreadPool.add_task(func():
 		var all := NavigationMeshSourceGeometryData3D.new()
 		for d in parts:
 			all.merge(d)
 		NavigationServer3D.bake_from_source_geometry_data(nm, all)
+		NavOutline.prune(nm, ends, under)       # (2026-12-10, still in the thread)
 		_done.call_deferred(nm))
 
 func _done(nm: NavigationMesh) -> void:

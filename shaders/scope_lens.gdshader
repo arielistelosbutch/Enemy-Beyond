@@ -16,6 +16,11 @@ uniform vec3 t1 = vec3(1.0, 0.0, 0.0);     // the gun's right
 uniform vec3 t2 = vec3(0.0, 1.0, 0.0);     // the gun's up
 uniform float relief = 0.075;  // eye relief (m)
 uniform float live = 0.0;      // 1 = the picture is being drawn
+uniform float z_clip = 1.0;    // (2026-12-09) like the gun it sits on: drawn in front of walls
+
+void vertex() {
+	Z_CLIP_SCALE = z_clip;
+}
 
 void fragment() {
 	vec2 lp = vec2(UV.x - 0.5, 0.5 - UV.y) * 2.0;

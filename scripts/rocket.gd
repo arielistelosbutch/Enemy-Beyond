@@ -42,6 +42,8 @@ func _ready() -> void:
 	mat.albedo_color = Color(0.5, 0.5, 0.5, 0.5)
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	if not mission._oldfx():
+		mat.albedo_texture = mission.puff_tex()      # (2026-12-10) kulatý obláček místo čtverce
 	qm.material = mat
 	trail.mesh = qm
 	add_child(trail)

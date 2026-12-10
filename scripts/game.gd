@@ -2001,6 +2001,7 @@ func load_settings() -> void:
 		grass = cf.get_value("video", "grass", true)
 		shadows = clampi(int(cf.get_value("video", "shadows", 1)), 0, 2)
 		detail = clampi(int(cf.get_value("video", "detail", 1)), 0, 2)
+		fx = clampi(int(cf.get_value("video", "fx", 1)), 0, 2)
 		hud_min = bool(cf.get_value("video", "hud_min", false))
 		perf_log = bool(cf.get_value("video", "perf_log", true))
 		fullscreen = cf.get_value("video", "fullscreen", false)
@@ -2040,6 +2041,7 @@ func save_settings() -> void:
 	cf.set_value("video", "grass", grass)
 	cf.set_value("video", "shadows", shadows)
 	cf.set_value("video", "detail", detail)
+	cf.set_value("video", "fx", fx)
 	cf.set_value("video", "hud_min", hud_min)
 	cf.set_value("video", "perf_log", perf_log)
 	cf.set_value("video", "fullscreen", fullscreen)
@@ -2358,7 +2360,23 @@ func shadow_light(l: Light3D) -> void:
 	l.distance_fade_length = 10.0
 	l.distance_fade_shadow = SHADOW_NEAR[clampi(shadows, 0, 2)]
 
+## 2026-12-10 (vlákno noci: zubaté okraje stínů zblízka, např. dveře auta): project.godot má měkčení
+## stínů vypnuté (soft_shadow_filter_quality 0). Nastavuje se za běhu podle volby Stíny, project.godot
+## se nemění: nízké = tvrdé jako dřív, střední = měkké nízké, vysoké = měkké střední.
+## Test/A-B: --softsh=0..5 (pevná kvalita, -1 = podle Stínů).
+const SOFT_SHADOW := [RenderingServer.SHADOW_QUALITY_HARD, RenderingServer.SHADOW_QUALITY_SOFT_LOW,
+	RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM]
+
+func shadow_soft() -> void:
+	var q: int = SOFT_SHADOW[clampi(shadows, 0, 2)]
+	var force := int(cmd_arg("softsh", "-1"))
+	if force >= 0:
+		q = clampi(force, 0, 5)
+	RenderingServer.directional_soft_shadow_filter_set_quality(q)
+	RenderingServer.positional_soft_shadow_filter_set_quality(q)
+
 func shadow_sun(sun: DirectionalLight3D) -> void:
+	shadow_soft()
 	if sun == null:
 		return
 	if shadows >= 2:
@@ -2375,6 +2393,8 @@ func shadow_sun(sun: DirectionalLight3D) -> void:
 ## velké věci (domy, zdi, sloučené díly) beze změny. Hra (střely, výhled vetřelců) to nijak nemění.
 ## Nastavení „Detaily v dálce“: blízko (slabý počítač) / střední / daleko.
 var detail := 1
+## (2026-12-09) Picture effects (GfxFx): 0 off, 1 medium (all but the room light), 2 high
+var fx := 1
 const DETAIL_K := [0.65, 1.0, 1.7]
 func far_cull(root: Node) -> void:
 	if root == null:
@@ -2521,8 +2541,10 @@ func play_impact(world: Node3D, from: Vector3, to: Vector3, map: Dictionary, vol
 
 const STEP_DB := {"grass": -1.0, "dirt": 0.0, "hard": 0.0, "wood": 0.0, "metal": 0.0, "snow": 0.0, "sand": -1.0, "water": 0.0, "alien": 0.0}
 
-func color_mat(c: Color, emission := false, metal := 0.0, rough := 1.0) -> ShaderMaterial:
+func color_mat(c: Color, emission := false, metal := 0.0, rough := 1.0, grime := 0.0) -> ShaderMaterial:
 	var key := "c|%s|%s|%.2f|%.2f" % [c, emission, metal, rough]
+	if grime > 0.0:
+		key += "|g%.2f" % grime     # (2026-12-10 EnvGrime: a copy that takes the dirt, the same colour on a person stays clean)
 	if _materials.has(key):
 		return _materials[key]
 	var m := ShaderMaterial.new()
@@ -2538,6 +2560,8 @@ func color_mat(c: Color, emission := false, metal := 0.0, rough := 1.0) -> Shade
 		m.set_shader_parameter("emission_energy", 2.0)
 	m.set_shader_parameter("jitter", 1.0 if wobble else 0.0)
 	m.set_meta("spec", ["c", [snappedf(c.r, 0.001), snappedf(c.g, 0.001), snappedf(c.b, 0.001), snappedf(c.a, 0.001)], emission, metal, rough])
+	if grime > 0.0:
+		m.set_meta("grime", grime)
 	_materials[key] = m
 	return m
 
@@ -2621,9 +2645,14 @@ func _restyle(n: Node) -> void:
 				var mt := 0.0
 				if src.metallic >= 0.25 and not src.emission_enabled:
 					mt = minf(src.metallic, 1.0) * 0.55      # (a sheen, not a mirror - at night it would go black)
-				mi.set_surface_override_material(i, color_mat(c, src.emission_enabled, mt, clampf(src.roughness, 0.25, 0.9)))
+				var gw: float = 0.0 if src.emission_enabled else float(ENV_GRIME.GRIME_MODEL.get(src.resource_name, 0.0))
+				var cm := color_mat(c, src.emission_enabled, mt, clampf(src.roughness, 0.25, 0.9), gw)
+				if gw <= 0.0:
+					cm.set_meta("model", true)     # (EnvGrime: hay, trees, ships of a model stay clean)
+				mi.set_surface_override_material(i, cm)
 	for c in n.get_children():
 		_restyle(c)
+const ENV_GRIME := preload("res://scripts/env_grime.gd")
 
 var _glass_m: StandardMaterial3D
 func glass_mat() -> StandardMaterial3D:

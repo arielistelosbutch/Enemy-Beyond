@@ -8,6 +8,8 @@ uniform float sway = 0.25;
 uniform float fade_start = 22.0;
 uniform float fade_end = 34.0;
 global uniform float wind_strength;
+uniform float storm = 0.0;           // (2026-12-09) GfxFx: a storm flattens the grass downwind (0 = as before)
+uniform vec2 wind_dir = vec2(1.0, 0.0);
 
 varying float v_h;
 varying float v_tint;
@@ -24,6 +26,10 @@ void vertex() {
 	float bend = (wave * 0.5 + gust * 1.2) * sway * ws * v_h * v_h;
 	// bend in world space
 	vec3 off = vec3(bend, -abs(bend) * 0.3, bend * 0.4);
+	if (storm > 0.0) {
+		float push = (0.6 + 0.4 * gust + 0.25 * sin(TIME * 7.0 + wp.x * 2.0)) * storm * 0.32 * v_h * v_h;
+		off += vec3(wind_dir.x * push, -push * 0.35, wind_dir.y * push);
+	}
 	VERTEX += (inverse(MODEL_MATRIX) * vec4(off, 0.0)).xyz;
 	NORMAL = vec3(0.0, 1.0, 0.0);
 }

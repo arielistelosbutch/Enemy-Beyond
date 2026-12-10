@@ -545,6 +545,8 @@ static func _heattest(at: Node, p: Node) -> void:
 			min_d = minf(min_d, d)
 			if d < 8.0:
 				near_t += 0.5
+		if i % 10 == 0:
+			at.out("[HEAT] a %s b %s | %s" % [a_spot.snapped(Vector3.ONE * 0.1), b_spot.snapped(Vector3.ONE * 0.1), ", ".join(al.filter(func(x): return is_instance_valid(x)).map(func(x): return "%s st %d -> %s" % [x.global_position.snapped(Vector3.ONE * 0.1), x.state, x.goal.snapped(Vector3.ONE * 0.1)]))])
 	at.out("RESULT heattest old %s a_to_b %.0f m min_dist %.1f near_a %.1f s" % [Game.cmd_arg("oldai", "0"), a_spot.distance_to(b_spot), min_d, near_t])
 	at.get_tree().quit()
 

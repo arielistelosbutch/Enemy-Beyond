@@ -78,6 +78,8 @@ func _run() -> void:
 			if not a["counts"].has(key):
 				diffs.append("%s 0->%d" % [key, b["counts"][key]])
 		for key in a["notes"]:
+			if key == "woodpiles":
+				continue      # (only a note for the tests, a tile does not keep it)
 			if str(a["notes"][key]) != str(b["notes"].get(key, "")):
 				diffs.append("note %s %s->%s" % [key, a["notes"][key], b["notes"].get(key, "-")])
 		var pa: Array = a["parts"]

@@ -6,6 +6,7 @@ const PlayerScript := preload("res://scripts/player.gd")
 const AlienScript := preload("res://scripts/alien.gd")
 const MeleeScript := preload("res://scripts/melee_alien.gd")
 const DroneScript := preload("res://scripts/drone_alien.gd")
+const HitMarks := preload("res://scripts/hit_marks.gd")
 const BossScript := preload("res://scripts/boss.gd")
 const AL := preload("res://scripts/alien_last.gd")     # (2026-11-27: the last alien does not hide for ever)
 const AD := preload("res://scripts/ai_director.gd")     # (0.64: tension instead of fixed times; the players' styles)
@@ -60,7 +61,37 @@ func weather_name() -> String:
 
 const WEATHER_DAY := {"clear": "jasno", "overcast": "zataženo"}
 const WEATHER_DUSK := {"clear": "jasno, slunce nízko nad obzorem", "overcast": "zataženo, šero"}
-const WEATHER_NAMES := {"snow": "sněží", "storm": "bouřka", "rain": "déšť", "fog": "hustá mlha", "overcast": "zataženo, tma", "clear": "jasno, svítí měsíc"}
+const WEATHER_NAMES := {"snow": "sněží", "storm": "bouřka", "rain": "déšť", "fog": "hustá mlha", "overcast": "zataženo, tma", "clear": "jasno, svítí měsíc",
+	"downpour": "liják", "blizzard": "vánice", "sandstorm": "písečná bouře"}
+## (2026-12-09, Ari: „tam kde to dává smysl déšť, liják a bouřky, sníh, vánice, mlha“) the heavier
+## kinds behave like their base for everything that is not the look and the sound (wet ground, NVG,
+## tracks, what the aliens hear...): a downpour is rain, a blizzard is snow, a sandstorm is a mist.
+const WX_BASE := {"downpour": "rain", "blizzard": "snow", "sandstorm": "fog"}
+static func base_of(w: String) -> String:
+	return WX_BASE.get(w, w)
+func wx_base() -> String:
+	return base_of(weather)
+## The weather of the place: chances by the ground of the mission (its climate) - [kind, weight].
+## Temperate: rain, storms, mist; tropics: downpours and storms; ice: snow and blizzards;
+## desert: clear, now and then a sandstorm; dry steppe: mostly clear, dust, a rare storm.
+const WX_CLIMATE := {
+	"temperate": [["storm", 0.16], ["downpour", 0.06], ["rain", 0.2], ["fog", 0.2], ["overcast", 0.16], ["clear", 0.22]],
+	"tropic": [["storm", 0.28], ["downpour", 0.24], ["rain", 0.14], ["fog", 0.1], ["overcast", 0.1], ["clear", 0.14]],
+	"snow": [["snow", 0.34], ["blizzard", 0.2], ["fog", 0.14], ["overcast", 0.14], ["clear", 0.18]],
+	"desert": [["clear", 0.56], ["overcast", 0.14], ["sandstorm", 0.24], ["storm", 0.06]],
+	"dry": [["clear", 0.46], ["overcast", 0.2], ["sandstorm", 0.1], ["rain", 0.08], ["storm", 0.08], ["fog", 0.08]],
+}
+static func climate_pick(terr: String, x: float) -> String:
+	var tab: Array = WX_CLIMATE.get(terr, WX_CLIMATE["temperate"])
+	var sum := 0.0
+	for e in tab:
+		sum += float(e[1])
+	var acc := 0.0
+	for e in tab:
+		acc += float(e[1]) / sum
+		if x < acc:
+			return e[0]
+	return tab[-1][0]
 var weather := "storm"
 var _moon_base := 0.12
 var _amb_base := 0.2
@@ -74,12 +105,20 @@ func _pick_weather() -> void:
 		var r := RandomNumberGenerator.new()
 		r.seed = Net.mission_seed * 31 + 7
 		var x := r.randf()
-		w = "storm" if x < 0.28 else ("rain" if x < 0.46 else ("fog" if x < 0.66 else ("overcast" if x < 0.82 else "clear")))
+		if Game.cmd_arg("oldwx", "") != "":
+			w = "storm" if x < 0.28 else ("rain" if x < 0.46 else ("fog" if x < 0.66 else ("overcast" if x < 0.82 else "clear")))
+		else:
+			w = climate_pick(String(Net.mission_params.get("terrain", Game.cmd_arg("terrain", "temperate"))), x)
 	# snow country: rain falls as snow
-	if Net.mission_params.get("terrain", "") == "snow" and (w == "rain" or w == "storm"):
-		w = "snow"
-	elif Net.mission_params.get("terrain", "") == "desert" and (w == "rain" or w == "fog"):
+	var terr := String(Net.mission_params.get("terrain", Game.cmd_arg("terrain", "")))
+	if terr == "snow" and base_of(w) in ["rain", "storm"]:
+		w = "blizzard" if w in ["storm", "downpour"] else "snow"
+	elif terr == "desert" and w in ["rain", "fog", "downpour"]:
 		w = "clear"
+	elif terr != "snow" and base_of(w) == "snow":
+		w = "downpour" if w == "blizzard" else "rain"
+	elif not terr in ["desert", "dry"] and w == "sandstorm":
+		w = "fog"
 	if Net.mission_params.get("type", "") in ["mars", "home", "alienbase"] or Net.mission_params.has("base"):
 		w = "clear"
 	weather = w
@@ -257,7 +296,7 @@ func step_noise() -> float:
 
 ## Rain drowns what the aliens do: their sounds are quieter for the team.
 func alien_db() -> float:
-	return {"rain": -7.0, "storm": -10.0, "snow": -3.0}.get(weather, 0.0)
+	return {"rain": -7.0, "storm": -10.0, "snow": -3.0, "downpour": -12.0, "blizzard": -8.0, "sandstorm": -6.0}.get(weather, 0.0)
 
 ## Solo: the helper drone (made when the lone mercenary is on the ground).
 var guard_drone: Node = null
@@ -389,10 +428,10 @@ func _ready() -> void:
 	var bed := _ambient_bed()
 	if bed != "":
 		_loop_player(AudioStreamPlayer.new(), bed, -16.0)
-	if weather == "storm" or weather == "rain":
+	if weather == "storm" or wx_base() == "rain":
 		# the rain is loud (it hides your steps - and theirs); under a roof it drums on the roof instead
 		_rain_out = AudioStreamPlayer.new()
-		_loop_player(_rain_out, "storm" if weather == "storm" else "rain", RAIN_DB)
+		_loop_player(_rain_out, rain_loop(weather), RAIN_DB)
 		_rain_roof = AudioStreamPlayer.new()
 		_loop_player(_rain_roof, "rain_roof", -60.0)
 		music.volume_db = -16
@@ -403,17 +442,33 @@ func _ready() -> void:
 		add_child(ap)
 		ap.global_position = snd["pos"]
 		_loop_player(ap, snd["name"], snd["db"])
-	if weather == "snow":
-		_build_rain(true)
-	if weather == "storm" or weather == "rain":
-		_build_rain(false, 380 if weather == "rain" else 700)
+	if wx_base() == "snow" or weather == "storm" or wx_base() == "rain" or weather == "sandstorm":
+		_build_rain(wx_base() == "snow", rain_amount(weather), weather)
+	_wind_loop(weather, false)
 	wx = WX.new()
 	wx.raw_env = _env_raw
 	add_child(wx)
 	wx.setup(self)
+	if SNOWC.wanted(self):
+		snow = SNOWC.new()
+		add_child(snow)
+		snow.setup(self)
+	# (2026-12-10) špína prostředí: mapy, zatékání, mech, prach (EnvGrime) - jen vzhled
+	if GRIME.wanted(self):
+		grime = GRIME.new()
+		add_child(grime)
+		grime.setup(self)
 	wreck = WreckScript.new()
 	add_child(wreck)
 	wreck.setup(self)
+	# (2026-12-09) obrazové efekty: světlo v mlze, lesk mokra, světlo v místnostech, vlnění vzduchu, vítr v bouřce, film (GfxFx)
+	gfx = GfxFx.new()
+	add_child(gfx)
+	gfx.setup(self)
+	# (2026-12-10) živé město: prádlo a vlajky ve větru, papír a listí, ptáci, hmyz u lamp (jen vzhled, bez kolizí)
+	life = TownLifeScript.new()
+	add_child(life)
+	life.setup(self)
 	_build_door()
 	_ufo_ambience()
 	_ship_engine()
@@ -519,7 +574,7 @@ func _pl_critters(delta: float) -> void:
 	if _critter_t > 0.0:
 		return
 	_critter_t = randf_range(35.0, 80.0)
-	if not critters_here() or weather == "storm":
+	if not critters_here() or weather in ["storm", "downpour", "blizzard", "sandstorm"]:
 		return
 	var biome := String(Net.mission_params.get("biome", "farm"))
 	var pool := ["owl"]
@@ -527,7 +582,7 @@ func _pl_critters(delta: float) -> void:
 		pool += ["dog", "dog"]
 	# (2026-11-30, Ari: „chce to mít opravdu logický podnět toho, co se dá slyšet“) a cow moos only
 	# from a live cow standing on this map - from where it stands (see _cow_voice)
-	if not cow_near(70.0).is_empty():
+	if not cow_near(COW_HEAR).is_empty():
 		pool += ["cow"]
 	if biome == "forest":
 		pool += ["owl"]
@@ -538,19 +593,49 @@ func _pl_critters(delta: float) -> void:
 	var me: Node3D = local_player()
 	var c: Vector3 = me.global_position if me else Vector3(map["size"] / 2.0, 0, map["size"] / 2.0)
 	if s == "cow":
-		var cw: Array = cow_near(70.0)
+		var cw: Array = cow_near(COW_HEAR)
 		if not cw.is_empty():
 			Game.play_at(self, s, (cw[0] as Vector3) + Vector3(0, 1.2, 0), -6)
 		return
 	Game.play_at(self, s, c + Vector3(cos(a), 0.2, sin(a)) * randf_range(30.0, 55.0), -6)
 
+## (2026-12-09, Ari: „bučení se musí odizolovat od toho, co je ve městě a co dává smysl“) kráva je
+## slyšet jen do COW_HEAR m a jen tomu, kdo nestojí v zástavbě (dům, obchod, hospoda, ulice, benzinka,
+## parkoviště ani blok hned vedle nich) - mezi domy vesnice ani ve městě nebučí nic.
+const COW_HEAR := 40.0
+const BUILT := ["house", "house2", "shop", "pub", "fuel", "parking", "warehouse", "barracks", "hangar", "yard", "containers", "tanks", "radar", "park"]
+func built_up(p: Vector3) -> bool:
+	if String(Net.mission_params.get("biome", map.get("biome", "farm"))) != "farm":
+		return true
+	var cells: Array = map.get("cells", [])
+	if cells.is_empty():
+		return false
+	var bx := int(floor(p.x / MapGen.BLOCK))
+	var bz := int(floor(p.z / MapGen.BLOCK))
+	var near := 0
+	for dx in [-1, 0, 1]:
+		for dz in [-1, 0, 1]:
+			var x: int = bx + dx
+			var z: int = bz + dz
+			if x < 0 or z < 0 or x >= cells.size() or z >= (cells[x] as Array).size():
+				continue
+			var k := String(cells[x][z])
+			if k in BUILT or k.begins_with("street"):
+				if dx == 0 and dz == 0:
+					return true       # stojí přímo v zástavbě
+				near += 1
+	return near >= 3                  # obklopený domy = náves, ne pastvina
+
 ## A live (standing) cow of this map within @a r m of the local player, as [position], or [].
+## Nikdy, když ten, kdo poslouchá, stojí v zástavbě (built_up).
 func cow_near(r: float, from := Vector3.INF) -> Array:
 	if from == Vector3.INF:
 		var me: Node3D = local_player()
 		if me == null:
 			return []
 		from = me.global_position
+	if built_up(from):
+		return []
 	var best := []
 	var bd := r
 	for cp in map.get("cows_alive", []):
@@ -662,12 +747,49 @@ func _ufo_ambience() -> void:
 		_loop_player(big, "ufo_ship_ambience", -6.0)
 
 const RAIN_DB := -7.0
+## The rain loop for a weather (a downpour: the heavy one; "rain_heavy" when Ari records it).
+func rain_loop(w: String) -> String:
+	if w == "downpour":
+		return "rain_heavy" if ResourceLoader.exists("res://assets/sounds/rain_heavy.wav") else "storm"
+	return "storm" if w == "storm" else "rain"
+## How many drops/flakes/grains (the box around the camera; GPU particles, no shadows).
+static func rain_amount(w: String) -> int:
+	return {"rain": 380, "storm": 700, "downpour": 1100, "snow": 900, "blizzard": 1400, "sandstorm": 1000}.get(w, 700)
+## The wind of a blizzard or a sandstorm: its own loop ("blizzard" / "sandstorm" when recorded,
+## till then the wind we have). The player fades with a weather change.
+var _wind_out: AudioStreamPlayer
+func _wind_loop(w: String, fade: bool) -> void:
+	var want := w in ["blizzard", "sandstorm"]
+	if not want:
+		if _wind_out != null:
+			var old := _wind_out
+			_wind_out = null
+			var tw := create_tween()
+			tw.tween_property(old, "volume_db", -60.0, 8.0 if fade else 0.1)
+			tw.tween_callback(old.queue_free)
+		return
+	var snd := w if ResourceLoader.exists("res://assets/sounds/%s.wav" % w) else "wind"
+	if _wind_out == null:
+		_wind_out = AudioStreamPlayer.new()
+		_loop_player(_wind_out, snd, -60.0 if fade else WIND_DB)
+		if fade:
+			create_tween().tween_property(_wind_out, "volume_db", WIND_DB, 20.0)
+	else:
+		_loop_player(_wind_out, snd, _wind_out.volume_db)
+const WIND_DB := -6.0
 func rain_db() -> float:
 	return RAIN_DB
 ## (2026-11-17) Weather that lives through the mission: changes, wet ground, wind, tracks (scripts/weather_fx.gd).
 const WX := preload("res://scripts/weather_fx.gd")
 var wx: Node
+const SNOWC := preload("res://scripts/snow_cover.gd")
+var snow: Node
+const GRIME := preload("res://scripts/env_grime.gd")
+var grime: Node
 const WreckScript := preload("res://scripts/wreck.gd")
+var life: Node             # (2026-12-10) TownLife - jen vzhled, bez kolizí, každý počítač sám
+const TownLifeScript := preload("res://scripts/town_life.gd")
+var gfx: Node              # (2026-12-09) GfxFx - jen vzhled, každý počítač sám
 var wreck: Node            # (27. 11.) stromy a auta: hoří, padají, vybuchují
 var under_roof := false      # the local camera is under a roof (rain drums on it, the sights fog up)
 var _env_raw := {}
@@ -804,10 +926,10 @@ func set_nvg(on: bool, ir := false) -> void:
 	# picture is murky and noisy (the illuminator fixes that); in fog the IR comes back off the haze
 	var gain := 5.0
 	var grain := 0.035 if (local_player() and Game.has_talent(local_player().merc, "nocni_oko")) else 0.1
-	if on and not nvg_ir and phase() == "noc" and weather in ["overcast", "rain", "storm"]:
+	if on and not nvg_ir and phase() == "noc" and wx_base() in ["overcast", "rain", "storm"]:
 		gain = 2.4
 		grain += 0.07
-	elif on and nvg_ir and weather == "fog":
+	elif on and nvg_ir and wx_base() == "fog":
 		gain = 3.6
 		grain += 0.05
 	_nvg_mat.set_shader_parameter("gain", gain)
@@ -1121,7 +1243,7 @@ func _weather_env() -> void:
 	var day := is_day()
 	# (0.62) how much of the night look the weather still adds: all at night, fading out through a dawn or dusk
 	var nw := 0.0 if phase() == "den" else (1.0 if not day else 1.0 - smoothstep(0.0, 1.0, twilight()))
-	match weather:
+	match wx_base():
 		"clear":
 			# a cold moon: you see further - and so do they
 			# (2026-11-27, Ari: "měsíc svítil až přehnaně jasně") 0.35 / 0.3 read as a grey day with
@@ -1139,6 +1261,7 @@ func _weather_env() -> void:
 			env.fog_density = 0.05 if vol else 0.14
 			env.volumetric_fog_density = 0.07
 			env.fog_light_color = Color(0.08, 0.09, 0.1) if not day else env.fog_light_color.lerp(Color(0.6, 0.62, 0.64), 0.5 if phase() == "den" else 0.25)
+			_day_mist(day, nw, 0.95)
 			_wind_base = 0.25
 		"overcast":
 			if day and phase() != "den":
@@ -1158,6 +1281,7 @@ func _weather_env() -> void:
 			_wind_base = 0.7
 		"storm":
 			_wind_base = 1.5
+	_weather_heavy(vol, day, nw)
 	if Net.mission_params.get("type", "") == "mars":
 		# Mars: a rust-red night, dust hanging in the air, a small cold sun gone down
 		env.background_color = Color(0.09, 0.03, 0.02)
@@ -1172,6 +1296,55 @@ func _weather_env() -> void:
 	_amb_base = env.ambient_light_energy
 	_fog_base = env.fog_density
 	_bg_base = env.background_color
+
+## (2026-12-10) Thick volumetric mist swallowed the daylight sky: a foggy noon had a black sky. By day
+## the mist leaves the sky alone and carries a little light of its own (the glow: how much); the night
+## keeps its look, a dawn or dusk lies between.
+func _day_mist(day: bool, nw: float, glow: float) -> void:
+	if not day or nw >= 1.0:
+		return
+	var d := 1.0 - nw
+	env.volumetric_fog_sky_affect = lerpf(env.volumetric_fog_sky_affect, 0.0, d)
+	env.volumetric_fog_emission = env.volumetric_fog_emission.lerp(env.fog_light_color * glow, d)
+	env.background_color = env.background_color.lerp(env.fog_light_color, 0.9 * d)
+
+## (2026-12-09) The heavy kinds on top of their base: a downpour closes the distance with grey
+## water, a blizzard is a white wall that moves, a sandstorm turns the air the colour of the ground.
+func _weather_heavy(vol: bool, day: bool, nw: float) -> void:
+	match weather:
+		"downpour":
+			env.fog_density += 0.014 if vol else 0.045
+			env.volumetric_fog_density = maxf(env.volumetric_fog_density, 0.035)
+			env.ambient_light_energy *= 0.85
+			if day:
+				env.fog_light_color = env.fog_light_color.lerp(Color(0.33, 0.35, 0.39), 0.6)
+			_day_mist(day, nw, 0.9)
+			_wind_base = 1.6
+		"blizzard":
+			env.fog_density = 0.07 if vol else 0.15
+			env.volumetric_fog_density = 0.06
+			env.fog_light_color = Color(0.3, 0.32, 0.38) if nw > 0.5 else Color(0.78, 0.81, 0.87)
+			env.background_color = env.background_color.lerp(env.fog_light_color * 0.85, 0.9)   # a whiteout: no sky, only snow
+			# the air itself glows white: the volumetric mist covers the sky, so it carries the whiteout
+			env.volumetric_fog_albedo = Color(0.95, 0.97, 1.0)
+			env.volumetric_fog_emission = Color(0.015, 0.016, 0.02) if nw > 0.5 else Color(0.09, 0.095, 0.11)
+			env.volumetric_fog_sky_affect = 0.0     # the volumetric mist would darken it again
+			_day_mist(day, nw, 0.9)      # (the far ground by day: white, not black)
+			_wind_base = 2.4
+		"sandstorm":
+			# not as thick as a mist (you still see shapes), but brown-yellow, and it never stands still
+			var sand := Color(0.62, 0.46, 0.27) if nw < 0.5 else Color(0.14, 0.1, 0.06)
+			env.fog_density = 0.035 if vol else 0.09
+			env.volumetric_fog_density = 0.045
+			env.volumetric_fog_albedo = Color(0.9, 0.72, 0.5)
+			env.volumetric_fog_emission = sand * (0.04 if nw > 0.5 else 0.12)
+			env.volumetric_fog_sky_affect = 0.0
+			env.fog_light_color = sand
+			env.background_color = env.background_color.lerp(sand * 0.85, 0.9)
+			env.ambient_light_color = env.ambient_light_color.lerp(Color(0.85, 0.7, 0.5), 0.35)
+			_day_mist(day, nw, 0.9)
+			moon.light_energy *= 0.55
+			_wind_base = 2.6
 
 # ---- spawning (host decides, MultiplayerSpawner replicates) -------------------
 @rpc("any_peer", "reliable")
@@ -1818,6 +1991,8 @@ func _hide_body(pname: String) -> void:
 # ---- the farm's electricity: dies when they come close ------------------------------------
 ## Moths circling a lamp - small grey specks, only while the light burns.
 func _moths(l: Light3D) -> Node3D:
+	if Game.cmd_arg("oldlife", "") != "1":
+		return TownLifeScript.moths(l)
 	var p := CPUParticles3D.new()
 	p.amount = 14
 	p.lifetime = 3.0
@@ -1864,6 +2039,26 @@ func _pl_electric(delta: float) -> void:
 	# (2026-11-17, Ari) by day nobody leaves the lamps on: street lamps, lights in houses, the
 	# bulbs and the moths around them stay dark (dawn and dusk: on while it is still dim)
 	var daylight := phase() == "den" or (phase() != "noc" and twilight() > 0.6)
+	# (2026-12-09) okna domů a svit lodi se rozsvítí dřív než pouliční lampy (při soumraku už je
+	# v domech šero), plně až v noci
+	var dim_day := phase() == "den" or (phase() != "noc" and twilight() > 0.92)
+	# (2026-12-09, Ari: noc) the ship's violet glow: only in the dark, breathing slowly
+	var ug = map.get("ufo_glow")
+	if is_instance_valid(ug):
+		(ug as Light3D).visible = not dim_day
+		if not dim_day:
+			(ug as Light3D).light_energy = 3.0 * (0.8 + 0.2 * sin(t * 0.9) * sin(t * 0.37 + 1.0)) * (1.0 if phase() == "noc" else 0.5)
+	# (2026-12-10) headlights of the abandoned cars: like the windows, only at dusk and night
+	for hl in map.get("headlights", []):
+		if is_instance_valid(hl):
+			(hl as Light3D).visible = not dim_day
+	# ...and the lamps' own glass (shared materials of the open cars; back after the mission)
+	for lm in map.get("car_lamps", []):
+		if not is_instance_valid(lm):
+			continue
+		if not _car_lamp_e.has(lm):
+			_car_lamp_e[lm] = (lm as ShaderMaterial).get_shader_parameter("emission_energy")
+		(lm as ShaderMaterial).set_shader_parameter("emission_energy", 0.0 if dim_day else _car_lamp_e[lm])
 	# (2026-11-27) poloha živých vetřelců jednou za krok, ne znovu u každé lampy (1,5-2 ms v noci)
 	var alien_at: Array = []
 	if not daylight:
@@ -1873,7 +2068,7 @@ func _pl_electric(delta: float) -> void:
 	for l in map.get("elec_lights", []):
 		if not is_instance_valid(l) or l.get_meta("shot", false):
 			continue
-		if daylight:
+		if (dim_day if l.get_meta("lit_window", false) else daylight):
 			if l.visible:
 				l.visible = false
 				var dl = (l.get_meta("lens") if l.has_meta("lens") else null)
@@ -1915,18 +2110,38 @@ func _pl_electric(delta: float) -> void:
 ## roof no drop falls, but through a window or a door you see it raining outside - and when you step
 ## out it is already raining, it does not start again from nothing. Compatibility (GL) has no particle
 ## collision: CPU particles as before, hidden under a roof.
+## The way the wind blows (the same as WeatherFx.wind_dir, from the same seed - wx is not there yet).
+func _wx_dir_angle() -> float:
+	var r := RandomNumberGenerator.new()
+	r.seed = Net.mission_seed * 53 + 11
+	return r.randf() * TAU
 const RAIN_BOX := 14.0          # half-width of the box the drops are born in (m); was 9
 const RAIN_UP := 7.0            # the box above the camera's feet
-func _build_rain(snow: bool, amount := 700) -> void:
+func _build_rain(snow: bool, amount := 700, style := "") -> void:
 	rain_gpu = RenderingServer.get_current_rendering_method() != "gl_compatibility" and Game.cmd_arg("cpurain", "") != "1"
 	var area := 1.0 if not rain_gpu else (RAIN_BOX * RAIN_BOX) / 81.0   # same density in a bigger box
-	var n := int((900 if snow else amount) * area)
+	# (2026-12-09) a blizzard and a sandstorm fly flat with the wind; sand is a fine brown grain
+	var flat := style in ["blizzard", "sandstorm"]
+	if style == "sandstorm":
+		snow = true
+	var n := int((amount if (not snow or flat) else 900) * area)
 	var dir := Vector3(0.3, -1, 0.1) if snow else Vector3(0.15, -1, 0.05)
+	if flat:
+		var wd: Vector3 = Vector3.FORWARD.rotated(Vector3.UP, _wx_dir_angle())
+		dir = Vector3(wd.x, -0.25 if style == "blizzard" else -0.08, wd.z)
 	var qm := QuadMesh.new()
 	qm.size = Vector2(0.04, 0.04) if snow else Vector2(0.015, 0.35)
+	if style == "blizzard":
+		qm.size = Vector2(0.05, 0.05)
+	elif style == "sandstorm":
+		qm.size = Vector2(0.035, 0.035)
+	elif style == "downpour":
+		qm.size = Vector2(0.018, 0.45)
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.albedo_color = Color(0.85, 0.88, 0.95, 0.8) if snow else Color(0.55, 0.6, 0.7, 0.35)
+	if style == "sandstorm":
+		mat.albedo_color = Color(0.7, 0.55, 0.36, 0.7)
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	qm.material = mat
 	if rain_gpu:
@@ -1951,6 +2166,23 @@ func _build_rain(snow: bool, amount := 700) -> void:
 		pm.gravity = Vector3(0, -0.6, 0) if snow else Vector3(0, -9, 0)
 		pm.initial_velocity_min = 0.6 if snow else 14.0
 		pm.initial_velocity_max = 1.4 if snow else 17.0
+		if flat:
+			# from the upwind side of the box across it (a gust carries them past the camera)
+			g.lifetime = 2.2
+			g.preprocess = g.lifetime
+			pm.spread = 12.0
+			pm.gravity = Vector3(0, -0.3 if style == "blizzard" else -0.05, 0)
+			pm.initial_velocity_min = 9.0 if style == "blizzard" else 11.0
+			pm.initial_velocity_max = 14.0 if style == "blizzard" else 16.0
+			pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+			pm.emission_box_extents = Vector3(RAIN_BOX, 2.6, RAIN_BOX)
+			pm.emission_shape_offset = Vector3(0, 2.6 - RAIN_UP, 0)       # from the knees to over the head
+			pm.turbulence_enabled = true
+			pm.turbulence_noise_strength = 1.2
+			pm.turbulence_noise_scale = 6.0
+		elif style == "downpour":
+			pm.initial_velocity_min = 17.0
+			pm.initial_velocity_max = 21.0
 		pm.collision_mode = ParticleProcessMaterial.COLLISION_HIDE_ON_CONTACT
 		pm.collision_use_scale = false
 		g.process_material = pm
@@ -2088,7 +2320,12 @@ func _lights_out() -> void:
 		if is_instance_valid(l) and l.get_meta("tv", false):
 			l.visible = false
 
+var _car_lamp_e := {}
 func _glow_back() -> void:
+	for lm in _car_lamp_e:
+		if is_instance_valid(lm):
+			(lm as ShaderMaterial).set_shader_parameter("emission_energy", _car_lamp_e[lm])
+	_car_lamp_e.clear()
 	for mt in _glow_saved:
 		if is_instance_valid(mt):
 			(mt as ShaderMaterial).set_shader_parameter("emission_energy", _glow_saved[mt])
@@ -2184,7 +2421,7 @@ func _pl_director(delta: float) -> void:
 		_lightning.rpc(randf_range(0.8, 3.0))
 	elif _storm_t <= 0:
 		_storm_t = randf_range(60.0, 120.0)
-		if weather == "rain":
+		if wx_base() == "rain":
 			# far away thunder, no flash
 			Game.play_ui(self, "thunder", -16)
 	# sounds from the dark, mostly behind somebody
@@ -2195,7 +2432,7 @@ func _pl_director(delta: float) -> void:
 		var behind: Vector3 = p.global_transform.basis.z.rotated(Vector3.UP, randf_range(-1.0, 1.0))
 		var pos: Vector3 = p.global_position + behind * randf_range(10.0, 25.0) + Vector3(0, 0.5, 0)
 		var pick := ["rustle", "rustle", "creak", "creak"]
-		var cw: Array = cow_near(60.0, p.global_position)
+		var cw: Array = cow_near(COW_HEAR, p.global_position)
 		if _cows > 0 and t > 30.0 and randf() < 0.3 and not cw.is_empty():
 			pick = ["cow"]       # (2026-11-30: only a live cow on the map moos, from where it stands - no cows in a town)
 			_cows -= 1
@@ -2592,6 +2829,8 @@ func _pl_break(i: int) -> void:
 	parts.global_transform = n.global_transform
 	parts.emitting = true
 	get_tree().create_timer(2.5).timeout.connect(parts.queue_free)
+	if kind == "glass":
+		HitMarks.pane_broke(self, n, sz, mat)      # (10. 12.) střepy zůstanou v rámu
 	# some rubble stays (knee-high at most, so it does not block the way)
 	if kind in ["brick", "wood", "crate"]:
 		var rub := MeshInstance3D.new()
@@ -2706,21 +2945,46 @@ func _nav_prime() -> void:
 
 @rpc("authority", "call_local", "reliable")
 func _boom(p: Vector3, big: bool) -> void:
+	if life and life.has_method("disturb"):
+		life.disturb(p, 85.0 if big else 50.0)
 	nvg_glare(p, 30.0 if big else 18.0, 1.0 if big else 0.7)
 	var pl := local_player()
 	if pl == null and not players().is_empty():
 		pl = players()[0]
-	if big:
+	if Game.cmd_arg("oldblast", "") == "1":
+		if big:
+			if pl: pl._explosion_fx(p)
+		else:
+			Game.play_at(self, "explosion", p, -6)
+			var l0 := OmniLight3D.new()
+			l0.light_color = Color(1.0, 0.6, 0.25)
+			l0.light_energy = 4.0
+			l0.omni_range = 5.0
+			add_child(l0)
+			l0.global_position = p
+			get_tree().create_timer(0.08).timeout.connect(l0.queue_free)
+		return
+	# (2026-12-09) a planted charge on a beacon: the big one (the beacon goes right after, _beacon_gone)
+	if big and _planted_beacon_near(p):
+		_beacon_fx(p)
+	elif big:
 		if pl: pl._explosion_fx(p)
 	else:
 		Game.play_at(self, "explosion", p, -6)
-		var l := OmniLight3D.new()
-		l.light_color = Color(1.0, 0.6, 0.25)
-		l.light_energy = 4.0
-		l.omni_range = 5.0
-		add_child(l)
-		l.global_position = p
-		get_tree().create_timer(0.08).timeout.connect(l.queue_free)
+		BlastFx.spawn(self, p, 0.55, "small")
+		BlastFx.mark(self, p, 0.6)
+
+func _planted_beacon_near(p: Vector3) -> bool:
+	for b in beacons:
+		if b["planted"] and not b["gone"] and (b["pos"] as Vector3).distance_to(p) < 1.6:
+			return true
+	return false
+
+## (2026-12-09, Ari: „větší výbuch pro majáky“) hřib ohně, sloup kouře, velké saze. Jen obraz, každý počítač sám.
+func _beacon_fx(p: Vector3) -> void:
+	Game.play_at(self, "explosion_big", p, 6)
+	BlastFx.spawn(self, p, 2.4, "huge")
+	BlastFx.mark(self, p, 2.6)
 
 var smokes := []     # [{pos, until}]
 const SMOKE_R := 4.5
@@ -2744,6 +3008,7 @@ func _pl_add_smoke(p: Vector3) -> void:
 	c.scale_amount_min = 2.0
 	c.scale_amount_max = 4.0
 	c.mesh = _smoke_quad(Color(0.55, 0.56, 0.58, 0.55), 1.6)
+	_smoke_fade(c)
 	add_child(c)
 	c.global_position = p + Vector3(0, 1.2, 0)
 	get_tree().create_timer(28.0).timeout.connect(func(): if is_instance_valid(c): c.emitting = false)
@@ -2860,6 +3125,7 @@ func _pl_fire_on(id: int, p: Vector3, size: float, life: float) -> void:
 	sm.scale_amount_min = 2.5
 	sm.scale_amount_max = 5.0
 	sm.mesh = _smoke_quad(Color(0.09, 0.085, 0.08, 0.6))
+	_smoke_fade(sm)
 	n.add_child(sm)
 	sm.position = Vector3(0, 1.6, 0)
 	var l := OmniLight3D.new()
@@ -2929,35 +3195,85 @@ func _fx_no_shadow(n: Node) -> void:
 		(n as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 static func _flame_mat() -> StandardMaterial3D:
-	if _fx_mats.has("flame") and not _oldfx():
-		return _fx_mats["flame"]
+	if _fx_mats.has("flame2") and not _oldfx():
+		return _fx_mats["flame2"]
 	var fm := StandardMaterial3D.new()
 	fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	fm.vertex_color_use_as_albedo = true
 	fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	fm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	fm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	_fx_mats["flame"] = fm
+	if not _oldfx():
+		fm.albedo_texture = flame_tex()      # (2026-12-10) kulatý plamínek místo obdélníku
+	_fx_mats["flame2"] = fm
 	return fm
 
+## (2026-12-10, Ari: šedé čtverce kouře) měkký kulatý obláček místo plného čtverce
+static var _puff_tex: GradientTexture2D = null
+static func puff_tex() -> GradientTexture2D:
+	if _puff_tex == null:
+		var g := Gradient.new()
+		g.set_color(0, Color(1, 1, 1, 1))
+		g.set_color(1, Color(1, 1, 1, 0))
+		g.add_point(0.35, Color(1, 1, 1, 0.75))
+		_puff_tex = GradientTexture2D.new()
+		_puff_tex.gradient = g
+		_puff_tex.fill = GradientTexture2D.FILL_RADIAL
+		_puff_tex.fill_from = Vector2(0.5, 0.5)
+		_puff_tex.fill_to = Vector2(1.0, 0.5)
+		_puff_tex.width = 64
+		_puff_tex.height = 64
+	return _puff_tex
+
+## (2026-12-10) plamen: stejný kulatý okraj, ale plnější střed – s puff_tex by oheň (sčítané světlo) zeslábl
+static var _flame_tex: GradientTexture2D = null
+static func flame_tex() -> GradientTexture2D:
+	if _flame_tex == null:
+		var g := Gradient.new()
+		g.set_color(0, Color(1, 1, 1, 1))
+		g.set_color(1, Color(1, 1, 1, 0))
+		g.add_point(0.5, Color(1, 1, 1, 0.9))
+		_flame_tex = puff_tex().duplicate()
+		_flame_tex.gradient = g
+	return _flame_tex
+
 static func _smoke_quad(col: Color, sz := 1.8) -> QuadMesh:
-	var key := "smoke_%s_%.2f" % [col.to_html(), sz]
+	var key := "smoke3_%s_%.2f" % [col.to_html(), sz]
 	if _fx_mats.has(key) and not _oldfx():
 		return _fx_mats[key]
 	var sq := QuadMesh.new()
 	sq.size = Vector2(sz, sz)
 	var smat := StandardMaterial3D.new()
 	smat.albedo_color = col
+	smat.vertex_color_use_as_albedo = true      # (barva částice ji jen násobí – _smoke_fade)
 	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	smat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	smat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if not _oldfx():
+		smat.albedo_texture = puff_tex()
 	sq.material = smat
 	_fx_mats[key] = sq
 	return sq
 
+## (2026-12-10, Ari: tmavé čtverce po ohni) Obláček kouře se na začátku rozplyne do plné síly a ke
+## konci života plynule vybledne – dřív zůstal plně tmavý a naráz zmizel.
+static var _smoke_ramp_g: Gradient = null
+static func _smoke_fade(c: CPUParticles3D) -> void:
+	if _oldfx():
+		return
+	if _smoke_ramp_g == null:
+		_smoke_ramp_g = Gradient.new()
+		_smoke_ramp_g.set_color(0, Color(1, 1, 1, 0))
+		_smoke_ramp_g.set_color(1, Color(1, 1, 1, 0))
+		_smoke_ramp_g.add_point(0.12, Color(1, 1, 1, 1))
+		_smoke_ramp_g.add_point(0.55, Color(1, 1, 1, 0.85))
+	c.color_ramp = _smoke_ramp_g
+
 ## (pod načítací obrazovkou) Plameny, kouř a úlomky se na pár snímků ukážou před kamerou, ať se
 ## jejich shadery připraví předem - první oheň nebo rozbitá zeď jinak sekla (kompilace).
 func warm_fx(holder: Node3D) -> void:
+	if gfx and gfx.has_method("warm"):
+		gfx.warm(holder)
 	if _oldfx():
 		return
 	var meshes := [null, _smoke_quad(Color(0.09, 0.085, 0.08, 0.6)), _smoke_quad(Color(0.55, 0.56, 0.58, 0.55), 1.6), null]
@@ -2979,9 +3295,12 @@ func warm_fx(holder: Node3D) -> void:
 			grad.set_color(0, Color(1.0, 0.85, 0.3, 1.0))
 			grad.set_color(1, Color(0.7, 0.1, 0.02, 0.0))
 			c.color_ramp = grad
+		elif i < 3:
+			_smoke_fade(c)
 		holder.add_child(c)
 		c.position = Vector3(-0.3 + 0.2 * i, 0, 0)
 		c.scale = Vector3.ONE * 0.05
+	BlastFx.warm(holder)
 	var d := scorch_at(holder.global_position, 0.2)
 	get_tree().create_timer(0.3).timeout.connect(func(): if is_instance_valid(d): d.queue_free())
 

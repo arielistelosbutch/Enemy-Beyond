@@ -259,7 +259,8 @@ static func pose(a: Node, rig: Skeleton3D, delta: float):
 			var ks := smoothstep(0.25, 0.85, k)
 			if ks < 1.0:
 				var fw := _free_left_xf(a, rig, uli, li, right, ahead, u, 1.0, delta)
-				lw = Transform3D(fw.basis.slerp(lw.basis.orthonormalized(), ks), fw.origin.lerp(lw.origin, ks))
+				# (2026-12-10: the hand's pose carries the model's scale - slerp wants pure rotations)
+				lw = Transform3D(fw.basis.orthonormalized().slerp(lw.basis.orthonormalized(), ks), fw.origin.lerp(lw.origin, ks))
 		_reach(rig, uli, fli, li, lw, -right * 0.6 + Vector3.DOWN)
 	if Game.cmd_arg("aimdbg", "") == "1":
 		var rh := X * rig.get_bone_global_pose(ri).origin

@@ -240,6 +240,8 @@ func _vent_fx() -> void:
 	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mm.albedo_color = Color(0.85, 0.85, 0.9, 0.35)
+	if not mission._oldfx():
+		mm.albedo_texture = mission.puff_tex()      # (2026-12-10) kulatý obláček místo čtverce
 	mm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	qm.material = mm
 	sp.mesh = qm

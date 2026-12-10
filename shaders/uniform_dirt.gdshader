@@ -10,6 +10,12 @@ uniform vec3 mud : source_color = vec3(0.29, 0.22, 0.14);
 uniform vec4 blood[8];                       // rest place (x, y, z) + radius (0 = no stain)
 uniform float blood_age[8];                  // 0 fresh red .. 1 dried brown
 uniform float seed = 0.0;
+// (2026-12-10) by the ground: x = lower legs, y = all over
+uniform vec2 snow = vec2(0.0);
+uniform vec2 dust = vec2(0.0);
+uniform vec3 dust_col : source_color = vec3(0.68, 0.57, 0.39);
+uniform float slick = 0.0;                   // fresh wet mud: darker, shiny
+uniform float soak = 0.0;                    // rain in the cloth, from the shoulders down
 
 varying vec3 rp;
 
@@ -44,9 +50,37 @@ void fragment() {
 	float lowness = 1.0 - smoothstep(0.08, 0.75, rp.y);
 	float amount = clamp(low * lowness * 1.1 + dirt * (0.5 + 0.4 * lowness), 0.0, 1.0) * 0.85;
 	float m = smoothstep(1.0 - amount, 1.0 - amount + 0.3, n * 0.8 + fine * 0.2) * min(1.0, amount * 3.0);
-	vec3 col = mud * (0.75 + 0.5 * fine);
+	vec3 col = mud * (0.75 + 0.5 * fine) * (1.0 - 0.35 * slick);
 	float a = m * (0.7 + 0.25 * fine);
-	float rough = 0.95;
+	float rough = mix(0.95, 0.3, slick * m);
+	// rain soaked into the cloth: darker from the top, the boots last
+	if (soak > 0.0) {
+		float top = smoothstep(0.2, 1.4, rp.y + (n - 0.5) * 0.35);
+		float sk = soak * (0.35 + 0.65 * top) * 0.42;
+		if (sk > a) {
+			col = mix(vec3(0.02, 0.02, 0.025), col, a / max(sk, 0.001));
+			rough = mix(rough, 0.45, sk);
+			a = sk;
+		}
+	}
+	// dust (sand, Martian red): a matte coat, thicker low and in the folds
+	float dam = clamp(dust.x * lowness * 1.2 + dust.y * (0.55 + 0.35 * lowness), 0.0, 1.0);
+	if (dam > 0.0) {
+		float dn = fbm(rp * 14.0 + 11.0);
+		float dm = smoothstep(1.0 - dam, 1.0 - dam + 0.45, dn * 0.7 + fine * 0.3) * min(1.0, dam * 2.5) * 0.78;
+		col = mix(col, dust_col * (0.85 + 0.3 * fine), dm / max(0.001, max(a, dm)));
+		rough = mix(rough, 1.0, dm);
+		a = max(a, dm);
+	}
+	// snow: white clumps on the boots and shins, crusted where he lay in it
+	float sam = clamp(snow.x * (1.0 - smoothstep(0.05, 0.55, rp.y)) * 1.3 + snow.y * (0.45 + 0.4 * lowness), 0.0, 1.0);
+	if (sam > 0.0) {
+		float sn = noise(rp * 22.0 + 4.0) * 0.6 + noise(rp * 55.0) * 0.4;
+		float sm = smoothstep(1.0 - sam, 1.0 - sam + 0.18, sn) * min(1.0, sam * 3.0) * 0.95;
+		col = mix(col, vec3(0.86, 0.89, 0.94) * (0.92 + 0.1 * fine), sm / max(0.001, max(a, sm)));
+		rough = mix(rough, 0.7, sm);
+		a = max(a, sm);
+	}
 	for (int i = 0; i < 8; i++) {
 		float r = blood[i].w;
 		if (r <= 0.0) { continue; }
