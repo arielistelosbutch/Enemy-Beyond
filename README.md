@@ -1,4 +1,4 @@
-# Operace X - Enemy Beyond — prototyp 0.72.11
+# Operace X - Enemy Beyond — prototyp 0.72.12
 
 **Hratelný test (Windows 64 bit):** stáhni [hratelny-test/EnemyBeyond-0.28-windows.zip](hratelny-test/EnemyBeyond-0.28-windows.zip)
 (tlačítko „Download raw file“), rozbal a spusť `EnemyBeyond.exe` - nic se neinstaluje.
@@ -15,6 +15,12 @@ Velká aktualizace, na kterou jsem šetřil:
 - Válka sílí: v pozdní hře chytřejší a tvrdší vetřelci, noční tlupy, posily během mise, nemesis (zabiješ velitele - jdou po tobě), raketomety, těžká děla, granáty a miny. V co-op přitvrzuje s každým hráčem.
 - Ekonomika: všechno dražší, nákupy se doručují, kořist se dá prodat, nepovedená mise = ztracená výbava, výzkum skrytý za ???.
 - Nové modely zbraní a lodí vetřelců, na mapách vraky, krátery, trosky a fialový porost kolem UFO. Transportér už nestojí na kraji mapy a nic se nespawnuje v sobě.
+
+## Novinky 0.72.12
+
+- Balistický minigun už nepřebíjím: náboje do něj jdou pásem z bedny na zádech. Když jeden kontejner MG dojde, pás si sám vezme další a jen tiše cvakne – střílím, dokud mám kontejnery v bedně nebo na opasku.
+- Batoh s minigunem má 2 volná místa na cokoli a zbytek je bedna jen na kontejnery MG (v inventáři i ve Výstroji na misi označená „bedna MG“). S laserovým nebo plazmovým minigunem je batoh normální.
+- Vysílačka už nezabírá místo v inventáři: visí napevno u pasu, je tam vidět a mluví se do ní jako dřív. Staré vysílačky ze skladu se samy prodaly.
 
 ## Novinky 0.72.11
 - Výbuchy jsou větší (maják bouchne pořádně), po plazmě a laseru zůstávají na zemi a zdech propáleniny a z pušek odletují nábojnice.
