@@ -39,6 +39,9 @@ func _ready() -> void:
 	tm.autostart = true
 	tm.timeout.connect(func():
 		_watch_link()
+		# (0.72.13) the peer has dropped but is not closed yet (the host quit): is_server() would error every 2 s
+		if is_online() and multiplayer.multiplayer_peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+			return
 		var sc := get_tree().current_scene
 		if multiplayer.is_server() and is_online() and Campaign.active and sc and (sc.name != "Mission" or in_own_base()):
 			broadcast_team()
@@ -58,10 +61,11 @@ func _ready() -> void:
 ## go back to the menu properly.
 func _watch_link() -> void:
 	var peer := multiplayer.multiplayer_peer
-	if peer is ENetMultiplayerPeer and not multiplayer.is_server() and not roster.is_empty():
-		if peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
-			_on_server_gone()
-			back_to_menu()
+	# (0.72.13) status first: is_server() on a dropped peer errors; a hosting peer never reports
+	# DISCONNECTED, so this is a client whose host went away
+	if peer is ENetMultiplayerPeer and not roster.is_empty() and peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
+		_on_server_gone()
+		back_to_menu()
 
 ## Long scene loads (building a map, the first shaders) must not cut a friend off: generous timeouts.
 func _patient(peer: ENetMultiplayerPeer, id: int) -> void:

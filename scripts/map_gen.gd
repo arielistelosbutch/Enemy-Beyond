@@ -1566,7 +1566,7 @@ var _shape_aabb := {}
 ## (2026-11-27 overlaptest) low parts that still count: the forks of a forklift, a door torn off a
 ## wreck and lying by it - a car or a drum used to be pushed onto them.
 const LOW_PARTS := ["v_forklift", "v_truck_wreck", "v_humvee_wreck", "v_car_burnt", "v_tractor", "v_snowmobile_wreck"]
-const VIS_PARTS := ["v_car_blue", "v_car_red", "v_car_beige", "v_car_blue_open", "v_car_red_open", "v_car_beige_open", "v_radio_tower", "v_cross", "v_mil_crates", "v_stump", "v_scarecrow", "v_hay_bale", "v_drum_blue", "v_truck_wreck", "v_humvee_wreck", "v_car_burnt", "v_forklift", "v_snowmobile_wreck"]
+const VIS_PARTS := ["v_car_blue", "v_car_red", "v_car_beige", "v_car_blue_open", "v_car_red_open", "v_car_beige_open", "v_radio_tower", "v_cross", "v_mil_crates", "v_stump", "v_scarecrow", "v_hay_bale", "v_drum_blue", "v_truck_wreck", "v_humvee_wreck", "v_car_burnt", "v_forklift", "v_snowmobile_wreck", "v_well", "v_coop"]
 var _vis_aabb := {}
 
 ## The visible outline of a model on the ground (its meshes up to 2 m; _hits shrinks it a little).
@@ -3191,7 +3191,9 @@ func _stairs(a: Vector3, b: Vector3, width: float, mat: Material) -> void:
 		var k := (i + 0.5) / steps
 		var p := a + Vector3(flat.x * k, 0, flat.z * k)
 		var top := d.y * (i + 1) / steps
-		box(p + Vector3(0, top / 2, 0), Vector3(width, top, flat.length() / steps + 0.02), mat, false, yaw)
+		var st := box(p + Vector3(0, top / 2, 0), Vector3(width, top, flat.length() / steps + 0.02), mat, false, yaw)
+		if st:
+			st.set_meta("stair_step", true)     # (0.72.13) seen only - the leak test leaves them out
 	_stairs_on = false
 
 func _house(o: Vector3) -> void:

@@ -2443,7 +2443,11 @@ func _pl_director(delta: float) -> void:
 	_stalk_t -= delta
 	if _stalk_t <= 0 and not calm():
 		_stalk_t = randf_range(35.0, 60.0)
-		if not AD.off():
+		# (0.72.13) a test "ghost" merc nobody notices is nobody's prey either
+		ps = ps.filter(func(q): return not q.has_meta("ghost"))
+		if ps.is_empty():
+			pass
+		elif not AD.off():
 			# (0.64) only in a quiet build-up, and only a man they know is out alone - where they last had him
 			var lk: Array = AD.lone_known(self, ps) if AD.phase(self) == "build" and AD.quiet(self) > 25.0 else []
 			if not lk.is_empty():
@@ -2467,6 +2471,8 @@ func _pl_director(delta: float) -> void:
 					prey = p
 			var hunter: Node = null
 			for a in aliens():
+				if prey == null:      # (0.72.13) everybody down: no prey (prey.global_position crashed)
+					break
 				if not a.dead and a.state == a.S.LURK and (hunter == null or a.global_position.distance_to(prey.global_position) < hunter.global_position.distance_to(prey.global_position)):
 					hunter = a
 			if prey and hunter:

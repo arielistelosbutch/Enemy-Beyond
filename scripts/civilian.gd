@@ -243,7 +243,9 @@ func _animate(delta: float) -> void:
 		want = "run"
 	elif _speed > 0.3:
 		want = "walk"
-	if anim.current_animation != want:
+	if not anim.has_animation(want):      # (0.72.13) bez afk klipů (veřejné repo) nespamovat log
+		want = "idle" if anim.has_animation("idle") else ""
+	if want != "" and anim.current_animation != want:
 		anim.play(want, 0.2)
 	# whimpering and screams, heard by the local player
 	_scream_t -= delta

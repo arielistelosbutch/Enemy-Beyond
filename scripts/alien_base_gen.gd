@@ -30,6 +30,10 @@ func build(parent: Node3D, map_seed: int, params := {}) -> Dictionary:
 	nm.geometry_collision_mask = 0xFFFFFFFF & ~(64 | 128)
 	nav.navigation_mesh = nm
 	parent.add_child(nav)
+	# (2026-12-17) the map's cells as the mesh's: 0.25 default made the edges rasterise apart
+	var nmap: RID = parent.get_world_3d().navigation_map
+	NavigationServer3D.map_set_cell_size(nmap, 0.2)
+	NavigationServer3D.map_set_cell_height(nmap, 0.2)
 	root = nav
 	# roles: the shaft at the south edge, the command centre far from it, the rest mixed
 	var entry := Vector2i(rng.randi_range(1, N - 2), 0)

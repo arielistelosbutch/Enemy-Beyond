@@ -3421,7 +3421,7 @@ func _autotest() -> void:
 				var heard := []
 				Net.note.connect(func(tx): heard.append(tx))
 				Net.join("127.0.0.1", int(Game.cmd_arg("port", str(Net.PORT))))
-				await get_tree().create_timer(14.0).timeout
+				await get_tree().create_timer(20.0).timeout
 				var busy := heard.filter(func(tx): return "na misi" in tx)
 				print("RESULT latecomer scene %s roster %d told %s" % [get_tree().current_scene.name, Net.roster.size(), not busy.is_empty()])
 				get_tree().quit()

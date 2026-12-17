@@ -2351,6 +2351,8 @@ func _go(p: Vector3) -> void:
 
 func _snap(p: Vector3) -> Vector3:
 	var nm := get_world_3d().navigation_map
+	if NavigationServer3D.map_get_iteration_id(nm) == 0:
+		return p          # (0.72.13) the paths are not synced yet - the query would only print an error
 	var c := NavigationServer3D.map_get_closest_point(nm, p)
 	if c == Vector3.ZERO and p.length() > 2.0:
 		return p          # (the paths are not ready, or being rebuilt: (0,0,0) is no place to go - a Levit flew off to the corner)

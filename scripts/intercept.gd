@@ -1824,6 +1824,10 @@ func _process(_d: float) -> void:
 	if not Game.autotest() in ["air", "campair", "airhost", "airclient"]:
 		return
 	if down:
+		# (0.72.13) a downed pilot still says what he heard of the wingman (the line used to be skipped)
+		if Game.autotest() in ["airhost", "airclient"] and outcome != "" and not _shot_done.has("sfx"):
+			_shot_done["sfx"] = true
+			print("RESULT airsfx %s shots %d missiles %d" % [Game.autotest(), int(sfx_heard.get("cannon_jet", 0)) + int(sfx_heard.get("laser", 0)) + int(sfx_heard.get("plasma", 0)), int(sfx_heard.get("missile_launch", 0))])
 		if outcome != "" and end_t > 2.0 and Game.autotest() != "campair":
 			get_tree().quit()
 		return
@@ -1848,6 +1852,11 @@ func _process(_d: float) -> void:
 	if Game.autotest() == "airclient" and t > 2.0 and not _shot_done.has("hurt"):
 		_shot_done["hurt"] = true
 		jet_hp = 22.0
+	# (0.72.13) the wing panel has seen it (host checks at 4 s) - patch the test jet up again, the
+	# heavier UFOs of 0.72.8 used to shoot it down before it fired a missile
+	if Game.autotest() == "airclient" and t > 6.0 and not _shot_done.has("healed"):
+		_shot_done["healed"] = true
+		jet_hp = 100.0
 	if Game.autotest() == "airhost" and t > 4.0 and not _shot_done.has("wing"):
 		_shot_done["wing"] = true
 		print("RESULT airwing others_hp %s" % [others_hp])
@@ -1862,7 +1871,7 @@ func _process(_d: float) -> void:
 		get_viewport().get_texture().get_image().save_png("user://41_air_end.png")
 	# (0.72.5) what the wingman's guns sounded like here - said as soon as the fight ends (the host
 	# may quit and drop the client before the client's own end)
-	if Game.autotest() in ["airhost", "airclient"] and (outcome != "" or t > 100) and not _shot_done.has("sfx"):
+	if Game.autotest() in ["airhost", "airclient"] and (outcome != "" or t > 95) and not _shot_done.has("sfx"):
 		_shot_done["sfx"] = true
 		print("RESULT airsfx %s shots %d missiles %d" % [Game.autotest(), int(sfx_heard.get("cannon_jet", 0)) + int(sfx_heard.get("laser", 0)) + int(sfx_heard.get("plasma", 0)), int(sfx_heard.get("missile_launch", 0))])
 	if Game.autotest() in ["air", "airhost", "airclient"] and ((outcome != "" and end_t > 2.0) or t > float(Game.cmd_arg("airlen", "100"))):

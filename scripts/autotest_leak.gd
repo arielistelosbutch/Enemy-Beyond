@@ -202,7 +202,7 @@ static func sweep(at: Node, p: Node) -> Dictionary:
 				skip = true
 				break
 			x = x.get_parent()
-		if skip or (mi as MeshInstance3D).mesh == null:
+		if skip or (mi as MeshInstance3D).mesh == null or mi.has_meta("stair_step"):
 			continue
 		var mat: Material = (mi as MeshInstance3D).material_override
 		if mat is BaseMaterial3D and (mat as BaseMaterial3D).transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:

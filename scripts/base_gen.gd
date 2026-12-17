@@ -50,6 +50,10 @@ func build(parent: Node3D, map_seed: int, params := {}) -> Dictionary:
 	nm.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
 	nav.navigation_mesh = nm
 	parent.add_child(nav)
+	# (2026-12-17) the map's cells as the mesh's: 0.25 default made the edges rasterise apart
+	var nmap: RID = parent.get_world_3d().navigation_map
+	NavigationServer3D.map_set_cell_size(nmap, 0.2)
+	NavigationServer3D.map_set_cell_height(nmap, 0.2)
 	root = nav
 	for i in cells.size():
 		var c: Dictionary = cells[i]
